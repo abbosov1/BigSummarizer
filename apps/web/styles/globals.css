@@ -1,0 +1,88 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --card: #ffffff;
+  --border: #e2e8f0;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+}
+
+.dark {
+  --bg: #0b1020;
+  --surface: #11182b;
+  --card: #151d33;
+  --border: #26324a;
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+}
+
+html,
+body {
+  background-color: var(--bg);
+  color: var(--text-primary);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+.text-muted {
+  color: var(--text-secondary);
+}
+
+.bs-card {
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+}
+
+.bs-surface {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.bs-input {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  border-radius: 0.5rem;
+  padding: 0.55rem 0.85rem;
+  width: 100%;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.bs-input:focus {
+  border-color: #6366f1;
+}
+
+.bs-btn-primary {
+  background-color: #6366f1;
+  color: #ffffff;
+  border-radius: 0.5rem;
+  font-weight: 500;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.bs-btn-primary:hover:not(:disabled) {
+  background-color: #4f46e5;
+}
+
+.bs-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.bs-btn-secondary {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  border-radius: 0.5rem;
+  font-weight: 500;
+  transition: border-color 0.15s ease;
+}
+
+.bs-btn-secondary:hover:not(:disabled) {
+  border-color: #6366f1;
+}

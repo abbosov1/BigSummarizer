@@ -1,0 +1,21 @@
+# LoRA / PEFT Fine-Tuning Configuration for BigSummarizer
+base_model: google/mt5-small
+task_type: SEQ_2_SEQ_LM
+lora:
+  r: 8
+  lora_alpha: 16
+  lora_dropout: 0.05
+  target_modules: ["q", "v"]
+training:
+  learning_rate: 3.0e-4
+  batch_size: 2
+  gradient_accumulation_steps: 4
+  num_epochs: 3
+  max_source_length: 512
+  max_target_length: 128
+  save_every_steps: 50
+  resume_from_checkpoint: true
+promotion_gate:
+  min_rougeL_gain: 0.005
+  max_number_preservation_drop: 0.02
+  max_repetition_rate: 0.15

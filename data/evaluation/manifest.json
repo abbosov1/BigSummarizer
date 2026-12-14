@@ -1,0 +1,9 @@
+{
+  "name": "BigSummarizer Curated Multilingual Evaluation Set",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "commercial_safe": true,
+  "languages": ["en", "uz", "ru"],
+  "file": "multilingual_eval.jsonl",
+  "record_count": 6
+}

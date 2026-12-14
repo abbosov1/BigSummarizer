@@ -1,0 +1,1 @@
+"""BigSummarizer FastAPI Backend."""

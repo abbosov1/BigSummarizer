@@ -73,4 +73,7 @@ line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
-ignore = ["EXE002"]
+ignore = ["EXE002", "B008"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["ai", "app"]

@@ -64,7 +64,8 @@ include = ["ai*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-asyncio_default_fixture_loop_scope = "function"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
 testpaths = ["tests", "apps/api/tests"]
 pythonpath = [".", "apps/api"]
 

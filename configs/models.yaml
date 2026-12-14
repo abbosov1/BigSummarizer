@@ -1,0 +1,50 @@
+# BigSummarizer Model Registry & Routing Configuration
+# All production entries are audited for open-source commercial-compatible licenses.
+
+routing:
+  long_doc_word_threshold: 4000
+  english_cpu_fast:
+    backend: huggingface
+    model_name: sshleifer/distilbart-cnn-12-6
+    license: Apache-2.0
+  english_quality:
+    backend: huggingface
+    model_name: facebook/bart-large-cnn
+    license: MIT
+  english_long:
+    backend: huggingface
+    model_name: allenai/led-base-16384
+    license: Apache-2.0
+  multilingual:
+    backend: huggingface
+    model_name: google/mt5-small
+    license: Apache-2.0
+
+embeddings:
+  default:
+    backend: sentence-transformers
+    model_name: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+    dimension: 384
+    license: Apache-2.0
+
+candidates:
+  - name: extractive-tfidf-v1
+    backend: extractive
+    languages: [en, uz, ru]
+    license: Apache-2.0
+  - name: sshleifer/distilbart-cnn-12-6
+    backend: huggingface
+    languages: [en]
+    license: Apache-2.0
+  - name: facebook/bart-large-cnn
+    backend: huggingface
+    languages: [en]
+    license: MIT
+  - name: allenai/led-base-16384
+    backend: huggingface
+    languages: [en]
+    license: Apache-2.0
+  - name: google/mt5-small
+    backend: huggingface
+    languages: [en, uz, ru]
+    license: Apache-2.0

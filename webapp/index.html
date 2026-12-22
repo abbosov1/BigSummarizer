@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="uz"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BigSummarizer · Abbosov</title><link rel="stylesheet" href="design.css"></head>
+<body><main><header><a href="https://abbosov-ml-portfolio.static.hf.space/lab.html#documents" target="_blank" rel="noopener">← ML Studio</a><span>LOCAL INFERENCE &nbsp; • &nbsp; UZ</span></header>
+<h1>BigSummarizer</h1><p>Oltitagacha hujjatdan qisqa xulosa va savolingizga mos iqtibos oling. Fayl va savollar brauzeringizda qoladi.</p>
+<section><div class="line"><h2>01 / Hujjat</h2><button id="demo">Namuna matniga qaytish</button></div>
+<label for="file">PDF, DOCX, XLSX, TXT, CSV yoki rasm · har biri 15 MB gacha</label><input id="file" type="file" multiple accept=".pdf,.txt,.docx,.xlsx,.csv,.png,.jpg,.jpeg,.webp">
+<div class="line"><label>Skan va rasmlar uchun til <select id="lang"><option value="uzb">O‘zbekcha</option><option value="uzb_cyrl">Ўзбекча</option><option value="rus">Русский</option><option value="eng">English</option></select></label><button id="save" type="button">Hisobot · TXT ↓</button></div>
+<details id="paste"><summary>Matnni qo‘lda kiritish</summary><textarea id="text" rows="5" maxlength="80000" placeholder="Hujjat matnini shu yerga kiriting"></textarea><div class="chips"><button id="use">Matnni tahlil qilish</button></div></details>
+<div id="info" class="sub"></div><div id="summary"></div></section>
+<section><h2>02 / Manbali qidiruv</h2><form id="form"><div class="line"><input id="q" aria-label="Savol" value="Kitobni qaytarish muddati necha kun?" maxlength="300" style="flex:1 1 240px" required><button id="go">Javobni topish →</button></div>
+<div class="chips" id="examples"><button type="button">Stipendiya arizasi qachongacha?</button><button type="button">Kutubxona yakshanba kuni ochiqmi?</button></div>
+<label><input id="semantic" type="checkbox"> E5 semantik qidiruvi · birinchi yuklash taxminan 150 MB</label></form>
+<div id="status" role="status"></div><button id="skip" type="button" hidden>E5’ni kutmasdan so‘z bo‘yicha qidirish</button><div id="out"></div></section>
+<small>Xulosa asl matndan tanlangan jumlalardan tuziladi. Iqtiboslar savolga to‘liq javob bermasligi mumkin. Har bir PDF’ning dastlabki 40 sahifasi va jami 180 000 belgi o‘qiladi. Skanlar Tesseract orqali taniladi. Excel kitobidagi har bir varaq alohida sahifa. Katta skanlar vaqt oladi. Lokal versiyada Qwen va Cross-Encoder ham ishlaydi.</small>
+<footer><span><a href="https://github.com/abbosov1/BigSummarizer">BigSummarizer / GitHub</a></span><a href="https://abbosovm.uz/" target="_blank" rel="noopener">abbosovm.uz ↗</a></footer></main>
+<script src="fflate.js"></script><script src="tesseract.min.js"></script><script type="module">
+import {read} from './reader.js'
+import {save} from './tools.js'
+
+const $=id=>document.getElementById(id);
+const node=(tag,value,cls)=>{const el=document.createElement(tag);el.textContent=value;if(cls)el.className=cls;return el};
+let sentences=[],sample=[],busy=false;
+const clean=s=>s.toLowerCase().replace(/['ʻ’‘ʼ]/gu,'').match(/[\p{L}\d]+/gu)||[];
+const roots=s=>clean(s).filter(t=>!['bir','bilan','qachon','necha','qanday','uchun','yana','mumkin','yoki','the','what','how','does','can','and','from','are','nima','qaysi','qancha'].includes(t)&&t.length>1).map(t=>t.slice(0,5));
+const cite=s=>s.title+' · '+s.page+'-sahifa';
+function show(rows,example=false){
+ let available=180000;
+ const entries=[];
+ for(const page of rows){
+  if(available<=0)break;
+  const text=page.text.slice(0,available).trim();available-=text.length;
+  for(const chunk of text.match(/[^.!?\n]+[.!?]?/gu)||[]){
+   for(const part of chunk.match(/.{1,650}(?:\s|$)|.{1,650}/gu)||[]){
+    const words=[...new Set(roots(part))];
+    if(words.length)entries.push({...page,text:part.trim(),words,i:entries.length});
+   }
+  }
+ }
+ if(!entries.length)throw Error('O‘qiladigan matn yo‘q. Skanerlangan PDF uchun oldin OCR kerak.');
+ sentences=entries;
+ $('examples').hidden=!example;
+ $('examples').style.display=example?'flex':'none';
+ $('out').replaceChildren();$('status').textContent='';
+ $('info').textContent=(example?'Talabalar uchun namuna hujjatlar':[...new Set(rows.map(x=>x.title))].join(' · '))+' · '+entries.length+' parcha'+(available<=0?' · matn qisqartirildi':'');
+ const freq=new Map();
+ for(const s of entries)for(const w of s.words)freq.set(w,(freq.get(w)||0)+1);
+ const score=s=>s.words.reduce((a,t)=>a+Math.log(1+freq.get(t)),0)/Math.sqrt(s.words.length);
+ const best=entries.slice().sort((a,b)=>score(b)-score(a)).slice(0,3).sort((a,b)=>a.i-b.i);
+ $('summary').replaceChildren(node('h2','Qisqa xulosa'));
+ for(const s of best)$('summary').append(node('small',cite(s)),node('blockquote',s.text));
+ if(!example)$('q').value='';
+}
+function lock(on){
+ busy=on;
+ for(const e of document.querySelectorAll('button,input,textarea'))e.disabled=on;
+}
+async function answer(){
+ if(busy||!sentences.length)return;
+ const q=$('q').value.trim(),words=[...new Set(roots(q))];
+ $('out').replaceChildren();
+ if(!words.length){$('status').textContent='Savolga muhim so‘zlarni kiriting.';return}
+ lock(true);
+ try{
+  const ranked=sentences.map(s=>({s,score:words.filter(t=>s.words.includes(t)).length/words.length}));
+  ranked.sort((a,b)=>b.score-a.score);
+  let mode='So‘z mosligi';
+  if($('semantic').checked){
+   const skip=$('skip');
+   skip.hidden=false;skip.disabled=false;
+   let stop,byUser=false;
+   const cancelled=new Promise((_,reject)=>{stop=()=>reject(Error('E5 timeout'))});
+   const timer=setTimeout(stop,90000);
+   skip.onclick=()=>{byUser=true;stop()};
+   try{
+    $('status').textContent='E5 yuklanmoqda…';
+    const e=await Promise.race([import('./e5.bundle.js'),cancelled]);
+    const query=await Promise.race([e.encode(q,true),cancelled]);
+    const batch=ranked.slice(0,32),scores=[];
+    for(const [i,item] of batch.entries()){
+     $('status').textContent='E5 · '+(i+1)+' / '+batch.length;
+     const s=item.s;s.emb??=await Promise.race([e.encode(s.text),cancelled]);
+     scores.push(.4*item.score+.6*Math.max(0,(e.dot(query,s.emb)-.7)/.3));
+    }
+    ranked.splice(batch.length);
+    batch.forEach((r,i)=>r.score=scores[i]);
+    ranked.sort((a,b)=>b.score-a.score);mode='E5 + so‘z mosligi · '+batch.length+' parcha';
+   }catch(e){
+    if(!byUser)console.warn(e);
+    $('semantic').checked=false;
+    mode=byUser?'So‘z mosligi':'E5 yuklanmadi, so‘z mosligi';
+   }finally{clearTimeout(timer);skip.hidden=true;skip.onclick=null}
+  }
+  const hits=ranked.filter(r=>r.score>=.17).slice(0,3);
+  $('status').textContent=hits.length?mode+' · Eng mos iqtiboslar':'Mos dalil topilmadi. Savolni aniqroq yozing.';
+  for(const {s} of hits){
+   const card=node('article',''),context=node('details','');
+   context.append(node('summary','Manbadagi kontekst'),node('p',sentences.slice(Math.max(0,s.i-1),s.i+2).filter(x=>cite(x)===cite(s)).map(x=>x.text).join(' ')));
+   card.append(node('strong',cite(s)),node('blockquote',s.text),context);$('out').append(card);
+  }
+ }finally{lock(false)}
+}
+$('form').onsubmit=e=>{e.preventDefault();answer()};
+for(const b of $('examples').children)b.onclick=()=>{$('q').value=b.textContent;answer()};
+$('use').onclick=()=>{try{if(!$('text').value.trim())throw Error('Avval matn kiriting.');show([{title:'Kiritilgan matn',page:1,text:$('text').value}]);$('file').value=''}catch(e){$('info').textContent=e.message}};
+$('save').onclick=()=>save('hisobot.txt',[$('info').textContent,$('summary').innerText,$('q').value,$('status').textContent,$('out').innerText].join('\n\n'));
+$('file').onchange=async()=>{
+ const files=[...$('file').files];if(!files.length)return;
+ lock(true);$('status').textContent='';$('info').textContent='O‘qilmoqda…';$('summary').replaceChildren();$('out').replaceChildren();sentences=[];
+ try{
+  if(files.length>6)throw Error('6 tagacha fayl tanlang.');
+  const rows=[];
+  for(const f of files)rows.push(...await read(f,$('lang').value,msg=>$('info').textContent=f.name+' · '+msg));
+  show(rows);
+  if(files.length>1)for(const f of files){
+   const row=sentences.find(r=>r.title===f.name);
+   if(row)$('summary').append(node('small',cite(row)),node('p',row.text.slice(0,400)));
+  }
+ }catch(e){$('info').textContent='Fayl ochilmadi. '+e.message}
+ finally{lock(false)}
+};
+function example(){
+ if(!sample.length)return;
+ $('file').value='';$('text').value='';$('q').value='Kitobni qaytarish muddati necha kun?';show(sample,true);answer();
+}
+$('demo').onclick=example;
+try{sample=await (await fetch('documents.json')).json();example()}catch(e){$('info').textContent='Namuna yuklanmadi. Matn kiriting.'}
+</script></body></html>

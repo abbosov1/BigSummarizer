@@ -1,0 +1,14 @@
+/vectors.bin
+/e5.bundle.js
+/e5.onnx
+/eng.traineddata.gz
+/ort-wasm-simd-threaded.wasm
+/pdf.min.mjs
+/pdf.worker.min.mjs
+/rus.traineddata.gz
+/tesseract-core-lstm.wasm.js
+/tesseract-core-simd-lstm.wasm.js
+/tokenizer.json
+/uzb.traineddata.gz
+/uzb_cyrl.traineddata.gz
+/worker.min.js

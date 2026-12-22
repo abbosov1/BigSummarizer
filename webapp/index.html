@@ -45,6 +45,29 @@ function show(rows,example=false){
  }
  if(!entries.length)throw Error('O‘qiladigan matn yo‘q. Skanerlangan PDF uchun oldin OCR kerak.');
  sentences=entries;
+
+ let browser=$('passages')
+ if(!browser){
+  browser=node('details','');browser.id='passages'
+  browser.innerHTML='<summary>Hujjat ichidan aniq iborani topish</summary><label>Hujjat<select id="passageFile"></select></label><label>Ibora<input type="search" id="phrase" maxlength="120"></label><p id="pieceCount" role="status"></p><div id="pieces"></div><button class="compact" type="button" id="nextPieces">Keyingi 10 ta</button>'
+  $('summary').after(browser)
+ }
+ const choose=$('passageFile'),phrase=$('phrase')
+ phrase.value='';choose.replaceChildren(new Option('Hammasi',''))
+ for(const title of new Set(entries.map(s=>s.title)))choose.add(new Option(title,title))
+ let count=10
+ function filter(){
+  const q=phrase.value.toLowerCase().trim()
+  const list=entries.filter(s=>(!choose.value||s.title===choose.value)&&s.text.toLowerCase().includes(q))
+  $('pieceCount').textContent=list.length+' ta parcha · '+Math.min(count,list.length)+' tasi ko‘rsatilmoqda'
+  $('pieces').replaceChildren()
+  for(const s of list.slice(0,count))$('pieces').append(node('small',cite(s)),node('blockquote',s.text))
+  $('nextPieces').hidden=count>=list.length
+ }
+ choose.onchange=phrase.oninput=()=>{count=10;filter()}
+ $('nextPieces').onclick=()=>{count+=10;filter()}
+ filter()
+
  $('examples').hidden=!example;
  $('examples').style.display=example?'flex':'none';
  $('out').replaceChildren();$('status').textContent='';

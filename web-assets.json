@@ -4,6 +4,7 @@
   "page": "",
   "files": [
     "README.md",
+    "assist.js",
     "design.css",
     "documents.json",
     "e5.bundle.js",
@@ -11,6 +12,7 @@
     "eng.traineddata.gz",
     "fflate-license.txt",
     "fflate.js",
+    "finish.css",
     "index.html",
     "ocr.js",
     "ort-license.txt",

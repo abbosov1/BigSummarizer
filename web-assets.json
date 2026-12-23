@@ -4,6 +4,8 @@
   "page": "",
   "files": [
     "README.md",
+    "analysis.mjs",
+    "app.js",
     "assist.js",
     "design.css",
     "documents.json",
@@ -14,15 +16,21 @@
     "fflate.js",
     "finish.css",
     "index.html",
+    "inference.js",
+    "models.mjs",
     "ocr.js",
     "ort-license.txt",
+    "ort-wasm-simd-threaded.jsep.mjs",
+    "ort-wasm-simd-threaded.jsep.wasm",
     "ort-wasm-simd-threaded.mjs",
     "ort-wasm-simd-threaded.wasm",
+    "pdf-layout.mjs",
     "pdf.min.mjs",
     "pdf.worker.min.mjs",
     "pdfjs-license.txt",
     "reader.js",
     "rus.traineddata.gz",
+    "tables.mjs",
     "tesseract-core-lstm.wasm.js",
     "tesseract-core-simd-lstm.wasm.js",
     "tesseract-license.txt",
@@ -31,10 +39,13 @@
     "tokenizer.json",
     "tokenizers-license.txt",
     "tools.js",
+    "transformers-license.txt",
+    "transformers.min.js",
     "uzb.traineddata.gz",
     "uzb_cyrl.traineddata.gz",
     "worker.min.js",
-    "worker.min.js.LICENSE.txt"
+    "worker.min.js.LICENSE.txt",
+    "workspace.css"
   ],
   "assets": {
     "e5.bundle.js": {
@@ -48,6 +59,10 @@
     "eng.traineddata.gz": {
       "url": "https://huggingface.co/spaces/abbosov/bigsummarizer/resolve/main/eng.traineddata.gz",
       "sha256": "f1c22599ed6fd3eb821d87fdb43e09f98b61179a4abe38c43cfca2cdcb9f5ec2"
+    },
+    "ort-wasm-simd-threaded.jsep.wasm": {
+      "url": "https://huggingface.co/spaces/abbosov/bigsummarizer/resolve/main/ort-wasm-simd-threaded.jsep.wasm",
+      "sha256": "c46655e8a94afc45338d4cb2b840475f88e5012d524509916e505079c00bfa39"
     },
     "ort-wasm-simd-threaded.wasm": {
       "url": "https://huggingface.co/spaces/abbosov/bigsummarizer/resolve/main/ort-wasm-simd-threaded.wasm",
@@ -76,6 +91,10 @@
     "tokenizer.json": {
       "url": "https://huggingface.co/Xenova/multilingual-e5-small/resolve/761b726dd34fb83930e26aab4e9ac3899aa1fa78/tokenizer.json",
       "sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39"
+    },
+    "transformers.min.js": {
+      "url": "https://huggingface.co/spaces/abbosov/bigsummarizer/resolve/main/transformers.min.js",
+      "sha256": "aa5002b70e789798da263f5f99c62bd3e8fcd0c119258a493c40c180648365fa"
     },
     "uzb.traineddata.gz": {
       "url": "https://huggingface.co/spaces/abbosov/bigsummarizer/resolve/main/uzb.traineddata.gz",

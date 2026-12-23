@@ -1,157 +1,70 @@
 <!doctype html>
-<html lang="uz"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BigSummarizer · Abbosov</title><link rel="stylesheet" href="design.css"><link rel="stylesheet" href="finish.css"><script defer src="assist.js"></script></head>
+<html lang="uz"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BigSummarizer · Abbosov</title><link rel="stylesheet" href="design.css"><link rel="stylesheet" href="finish.css"><script defer src="assist.js"></script><link rel="stylesheet" href="workspace.css"></head>
 <body class="lab " data-app="documents" style="--accent:#2452ba;--beam:#8fd5ff"><main><a class="skipLab" href="#workspace">Ish maydoniga o‘tish</a>
 <nav class="topline" aria-label="Asosiy menyu"><a class="identity" href="https://abbosovm.uz/#projects"><svg viewBox="0 0 36 36" aria-hidden="true"><rect x="0" y="0" width="36" height="36" rx="11" fill="#132940"/><path d="M6 25 16 8l4 7M15 25l8-12 7 12" fill="none" stroke="#8fd5ff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>Abbosov</a>
 <div class="jump"><a href="https://abbosov-ml-portfolio.static.hf.space/lab.html#documents" target="_blank" rel="noopener">ML Studio</a>
 <a class="gh" href="https://github.com/abbosov1/BigSummarizer" target="_blank" rel="noopener" aria-label="GitHub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 22v-3a4 4 0 0 0-1-3c4-.5 7-2 7-7a5 5 0 0 0-1.5-3.5C20 4 20 3 19.5 2c-2 0-3 1-4 1.5a15 15 0 0 0-7 0C7.5 3 6.5 2 4.5 2 4 3 4 4 4.5 5.5A5 5 0 0 0 3 9c0 5 3 6.5 7 7a4 4 0 0 0-1 3v3M9 20c-5 2-4-3-7-3"/></svg><span>GitHub</span></a>
 <button class="how" id="showGuide" aria-haspopup="dialog" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.6"/><path d="M9.5 9a2.6 2.6 0 1 1 4.1 2.2c-1.4 1-1.6 1.2-1.6 2.3M12 17h.01"/></svg>Yordam</button></div></nav>
-<div class="cover"><div><div class="kicker">Hujjatlar tahlili<i></i>6 ta faylgacha</div><h1>BigSummarizer</h1><p>Oltitagacha hujjatdan qisqa xulosa va savolingizga mos iqtibos oling. Fayl va savollar brauzeringizda qoladi.</p></div><svg aria-hidden="true" class="art" viewBox="0 0 320 180" fill="none" stroke-linecap="round" stroke-linejoin="round"><g transform="rotate(12 178 90)"><rect x="114" y="25" width="124" height="126" rx="7" fill="var(--beam)" opacity="0.67"/></g><g transform="rotate(-8 152 89)"><rect x="96" y="22" width="118" height="139" rx="9" fill="var(--beam)" opacity="0.55"/><rect x="90" y="14" width="118" height="139" rx="9" fill="#f9fdff" opacity="1"/><rect x="105" y="29" width="47" height="7" rx="3" fill="#0f2031" opacity="1"/><rect x="105" y="44" width="77" height="4" rx="2" fill="#b3c7db" opacity="1"/><rect x="106" y="60" width="84" height="5" rx="2" fill="#b3c7db" opacity="1"/><rect x="106" y="71" width="84" height="5" rx="2" fill="#b3c7db" opacity="1"/><rect x="106" y="82" width="84" height="5" rx="2" fill="#b3c7db" opacity="1"/><rect x="106" y="93" width="84" height="5" rx="2" fill="#b3c7db" opacity="1"/><rect x="106" y="104" width="84" height="5" rx="2" fill="var(--beam)" opacity="1"/><rect x="106" y="115" width="84" height="5" rx="2" fill="#b3c7db" opacity="1"/><rect x="106" y="126" width="56" height="5" rx="2" fill="#b3c7db" opacity="1"/></g><rect x="166" y="86" width="101" height="55" rx="9" fill="var(--beam)" opacity="1"/><path d="M213 136L196 151V135" fill="var(--beam)" stroke="var(--beam)" stroke-width="2"/><rect x="180" y="101" width="68" height="5" rx="2" fill="#0f2031" opacity="1"/><rect x="180" y="115" width="47" height="5" rx="2" fill="#0f2031" opacity="1"/></svg></div>
-<dialog id="quickGuide" aria-labelledby="guideTitle"><form method="dialog"><button class="closer" aria-label="Yopish">×</button></form><h2 id="guideTitle">Qanday ishlatiladi?</h2><ol><li>Fayllarni yuklang, matn kiriting yoki namunadan foydalaning.</li><li>Skan uchun tilni tanlang. Xulosani tekshiring.</li><li>Savol bering. Topilgan jumla qaysi sahifaga tegishli ekanini tekshiring.</li></ol>
+<div class="cover"><div><div class="kicker">Hujjatlar tahlili<i></i>6 ta faylgacha</div><h1>BigSummarizer</h1><p>Oltitagacha hujjatni umumlashtiring, savol bering va javobni asl sahifa bilan solishtiring.</p></div><svg aria-hidden="true" class="art" viewBox="0 0 320 180" fill="none" stroke-linecap="round" stroke-linejoin="round"><g transform="rotate(12 178 90)"><rect x="114" y="25" width="124" height="126" rx="7" fill="var(--beam)" opacity="0.67"/></g><g transform="rotate(-8 152 89)"><rect x="96" y="22" width="118" height="139" rx="9" fill="var(--beam)" opacity="0.55"/><rect x="90" y="14" width="118" height="139" rx="9" fill="#f9fdff" opacity="1"/><rect x="105" y="29" width="47" height="7" rx="3" fill="#0f2031" opacity="1"/><rect x="105" y="44" width="77" height="4" rx="2" fill="#b3c7db" opacity="1"/><rect x="106" y="60" width="84" height="5" rx="2" fill="#b3c7db" opacity="1"/><rect x="106" y="71" width="84" height="5" rx="2" fill="#b3c7db" opacity="1"/><rect x="106" y="82" width="84" height="5" rx="2" fill="#b3c7db" opacity="1"/><rect x="106" y="93" width="84" height="5" rx="2" fill="#b3c7db" opacity="1"/><rect x="106" y="104" width="84" height="5" rx="2" fill="var(--beam)" opacity="1"/><rect x="106" y="115" width="84" height="5" rx="2" fill="#b3c7db" opacity="1"/><rect x="106" y="126" width="56" height="5" rx="2" fill="#b3c7db" opacity="1"/></g><rect x="166" y="86" width="101" height="55" rx="9" fill="var(--beam)" opacity="1"/><path d="M213 136L196 151V135" fill="var(--beam)" stroke="var(--beam)" stroke-width="2"/><rect x="180" y="101" width="68" height="5" rx="2" fill="#0f2031" opacity="1"/><rect x="180" y="115" width="47" height="5" rx="2" fill="#0f2031" opacity="1"/></svg></div>
+<dialog id="quickGuide" aria-labelledby="guideTitle"><form method="dialog"><button class="closer" aria-label="Yopish">×</button></form><h2 id="guideTitle">Qanday ishlatiladi?</h2><ol><li>Fayllarni yuklang, matn kiriting yoki namunadan foydalaning.</li><li>Skan tilini fayl ochishdan oldin tanlang. Xulosa turini va natija tilini belgilang.</li><li>Iqtibosni ochib, javobni asl matn bilan solishtiring. AI, tarjima va E5 ixtiyoriy.</li></ol>
 <p class="helpnote">Birga yuklangan fayllarda jami 180 ming belgi. Iqtibos mavzuga mos bo‘lsa ham savolga to‘liq javob bermasligi mumkin.</p><small>Yordam uchun <kbd>?</kbd>, yopish uchun <kbd>Esc</kbd>.</small></dialog>
 <div class="toast" role="status"></div><div id="workspace" tabindex="-1"></div>
-<section><div class="line"><h2>01 / Hujjat</h2><button id="demo">Namuna matniga qaytish</button></div>
-<label for="file">PDF, DOCX, XLSX, TXT, CSV yoki rasm · har biri 15 MB gacha</label><input id="file" type="file" multiple accept=".pdf,.txt,.docx,.xlsx,.csv,.png,.jpg,.jpeg,.webp">
-<div class="line"><label>Skan va rasmlar uchun til <select id="lang"><option value="uzb">O‘zbekcha</option><option value="uzb_cyrl">Ўзбекча</option><option value="rus">Русский</option><option value="eng">English</option></select></label><button id="save" type="button">Hisobot · TXT ↓</button></div>
-<details id="paste"><summary>Matnni qo‘lda kiritish</summary><textarea id="text" rows="5" maxlength="80000" placeholder="Hujjat matnini shu yerga kiriting"></textarea><div class="chips"><button id="use">Matnni tahlil qilish</button></div></details>
-<div id="info" class="sub"></div><div id="summary"></div></section>
-<section><h2>02 / Manbali qidiruv</h2><form id="form"><div class="line"><input id="q" aria-label="Savol" value="Kitobni qaytarish muddati necha kun?" maxlength="300" style="flex:1 1 240px" required><button id="go">Javobni topish →</button></div>
-<div class="chips" id="examples"><button type="button">Stipendiya arizasi qachongacha?</button><button type="button">Kutubxona yakshanba kuni ochiqmi?</button></div>
-<label><input id="semantic" type="checkbox"> E5 semantik qidiruvi · birinchi yuklash taxminan 150 MB</label></form>
-<div id="status" role="status"></div><button id="skip" type="button" hidden>E5’ni kutmasdan so‘z bo‘yicha qidirish</button><div id="out"></div></section>
-<small>Xulosa asl matndan tanlangan jumlalardan tuziladi. Iqtiboslar savolga to‘liq javob bermasligi mumkin. Har bir PDF’ning dastlabki 40 sahifasi va jami 180 000 belgi o‘qiladi. Skanlar Tesseract orqali taniladi. Excel kitobidagi har bir varaq alohida sahifa. Katta skanlar vaqt oladi. Lokal versiyada Qwen va Cross-Encoder ham ishlaydi.</small>
+<section class="inputPane">
+  <div class="toolbar"><h2><span>01</span> Hujjatlar</h2><button id="demo" class="compact">Namunani ochish</button></div>
+  <label for="file">PDF, DOCX, XLSX, TXT, MD, CSV yoki rasm · har biri 15 MB gacha</label>
+  <input id="file" type="file" multiple accept=".pdf,.txt,.md,.docx,.xlsx,.csv,.png,.jpg,.jpeg,.webp">
+  <div class="toolbar">
+    <details id="paste"><summary>Matnni kiritish</summary><label for="text">Matn · 80 000 belgigacha</label>
+    <textarea id="text" rows="5" maxlength="80000" placeholder="Matnni shu yerga qo‘ying"></textarea>
+    <button id="use">Matnni tahlil qilish</button></details>
+    <details id="options"><summary>Til va skan sozlamalari</summary>
+      <label>Hujjat tili<select id="source"><option value="auto">Avtomatik</option><option value="uz">O‘zbekcha</option><option value="ru">Русский</option><option value="en">English</option></select></label>
+      <label>Skan tili · OCR<select id="lang"><option value="uzb">O‘zbekcha</option><option value="uzb_cyrl">Ўзбекча</option><option value="rus">Русский</option><option value="eng">English</option></select></label>
+    </details>
+  </div>
+  <div id="info" role="status"></div>
+  <details id="passages" hidden><summary>Asl matndan izlash</summary>
+    <div class="inputs"><label>Hujjat<select id="passageFile"></select></label><label>Aniq ibora<input type="search" id="phrase" maxlength="180"></label></div>
+    <p id="pieceCount" role="status"></p><div id="pieces"></div><button class="compact" id="nextPieces">Keyingi 10 ta</button>
+  </details>
+</section>
+<div class="panes">
+<section class="digest">
+  <div class="toolbar"><h2><span>02</span> Xulosa</h2><button id="save" class="compact">Hisobot · TXT ↓</button></div>
+  <div class="modes" role="group" aria-label="Xulosa turi">
+    <button data-mode="short" aria-pressed="true">Qisqa</button><button data-mode="medium" aria-pressed="false">O‘rtacha</button>
+    <button data-mode="detailed" aria-pressed="false">Batafsil</button><button data-mode="professional" aria-pressed="false">Professional</button>
+  </div>
+  <div class="inputs">
+    <label>Natija tili<select id="target"><option value="original">Asl til</option><option value="uz">O‘zbekcha</option><option value="ru">Русский</option><option value="en">English</option></select></label>
+    <button class="compact" id="translate">Tarjima qilish</button>
+  </div>
+  <small id="downloadNote" hidden>Tarjima uchun NLLB modeli birinchi safar taxminan 915 MB yuklaydi.</small>
+  <details id="modelOptions"><summary>Generativ AI va tarjima</summary>
+    <small>DistilBART inglizcha matnni qayta yozadi. O‘zbek va rus tillari uchun NLLB orqali tarjima qilinadi. Birinchi yuklashda DistilBART taxminan 365 MB, NLLB 915 MB. Qurilmada yetarli xotira va vaqt kerak. Ism, raqam va ma’noni asl matn bilan tekshiring.</small>
+    <button id="generate">AI bilan xulosa yozish</button>
+  </details>
+  <div id="aiStatus" role="status"></div>
+  <div id="engine" class="eyebrow"></div>
+  <div id="summary"></div>
+  <details id="outline" hidden><summary>Hujjat bo‘limlari</summary><div id="chapters"></div></details>
+</section>
+<section class="qa">
+  <div class="toolbar"><h2><span>03</span> Hujjat bilan suhbat</h2><button id="reset" class="compact">Tozalash</button></div>
+  <p class="explain">Savol bering yoki fikringizni hujjatdagi dalil bilan solishtiring. Iqtibosni bosib, uning atrofidagi matnni o‘qing.</p>
+  <form id="form">
+    <label for="q" id="askLabel">Savol</label>
+    <textarea id="q" rows="2" maxlength="350" required placeholder="Masalan, kitobni necha kunda qaytarish kerak?"></textarea>
+    <div class="chips" id="examples"><button type="button">Stipendiya arizasi qachongacha?</button><button type="button">Kutubxona yakshanba kuni ochiqmi?</button></div>
+    <div class="qaButtons"><button id="go">Savol berish →</button><button type="button" class="compact" id="verify">Fikrni tekshirish</button></div>
+    <label class="check"><input id="semantic" type="checkbox"> E5 semantik qidiruvi · 150 MB</label>
+    <small>Asl tilda savol bering yoki tarjima tilini tanlang. Til o‘zgarsa NLLB yuklanishi mumkin (915 MB).</small>
+  </form>
+  <div id="status" role="status"></div>
+  <div id="out"></div>
+</section>
+</div>
+<div id="running" hidden><div><b id="phase"></b><small id="progress" role="status"></small></div><button id="skip" class="compact">Bekor qilish</button></div>
+<small class="limits">Har bir PDF’ning dastlabki 40 sahifasi va jami 180 000 belgi tahlil qilinadi. Excel varag‘i bitta sahifa hisoblanadi. Matnsiz sahifalar uchun OCR ishlaydi. Hujjat bo‘yicha tekshiruv tashqi manbalardagi haqiqatni tasdiqlamaydi. Oxirgi 20 savol sahifa yopilguncha yoki yangi hujjat ochilguncha saqlanadi.</small>
 <footer><span>Hujjatlar shu brauzerda tahlil qilinadi.</span><a href="https://abbosovm.uz/#projects">Barcha loyihalar ↗</a></footer></main>
-<script src="fflate.js"></script><script src="tesseract.min.js"></script><script type="module">
-import {read} from './reader.js'
-import {save} from './tools.js'
-
-const $=id=>document.getElementById(id);
-const node=(tag,value,cls)=>{const el=document.createElement(tag);el.textContent=value;if(cls)el.className=cls;return el};
-let sentences=[],sample=[],busy=false;
-const clean=s=>s.toLowerCase().replace(/['ʻ’‘ʼ]/gu,'').match(/[\p{L}\d]+/gu)||[];
-const roots=s=>clean(s).filter(t=>!['bir','bilan','qachon','necha','qanday','uchun','yana','mumkin','yoki','the','what','how','does','can','and','from','are','nima','qaysi','qancha'].includes(t)&&t.length>1).map(t=>t.slice(0,5));
-const cite=s=>s.title+' · '+s.page+'-sahifa';
-function show(rows,example=false){
- let available=180000;
- const entries=[];
- for(const page of rows){
-  if(available<=0)break;
-  const text=page.text.slice(0,available).trim();available-=text.length;
-  for(const chunk of text.match(/[^.!?\n]+[.!?]?/gu)||[]){
-   for(const part of chunk.match(/.{1,650}(?:\s|$)|.{1,650}/gu)||[]){
-    const words=[...new Set(roots(part))];
-    if(words.length)entries.push({...page,text:part.trim(),words,i:entries.length});
-   }
-  }
- }
- if(!entries.length)throw Error('O‘qiladigan matn yo‘q. Skanerlangan PDF uchun oldin OCR kerak.');
- sentences=entries;
-
- let browser=$('passages')
- if(!browser){
-  browser=node('details','');browser.id='passages'
-  browser.innerHTML='<summary>Hujjat ichidan aniq iborani topish</summary><label>Hujjat<select id="passageFile"></select></label><label>Ibora<input type="search" id="phrase" maxlength="120"></label><p id="pieceCount" role="status"></p><div id="pieces"></div><button class="compact" type="button" id="nextPieces">Keyingi 10 ta</button>'
-  $('summary').after(browser)
- }
- const choose=$('passageFile'),phrase=$('phrase')
- phrase.value='';choose.replaceChildren(new Option('Hammasi',''))
- for(const title of new Set(entries.map(s=>s.title)))choose.add(new Option(title,title))
- let count=10
- function filter(){
-  const q=phrase.value.toLowerCase().trim()
-  const list=entries.filter(s=>(!choose.value||s.title===choose.value)&&s.text.toLowerCase().includes(q))
-  $('pieceCount').textContent=list.length+' ta parcha · '+Math.min(count,list.length)+' tasi ko‘rsatilmoqda'
-  $('pieces').replaceChildren()
-  for(const s of list.slice(0,count))$('pieces').append(node('small',cite(s)),node('blockquote',s.text))
-  $('nextPieces').hidden=count>=list.length
- }
- choose.onchange=phrase.oninput=()=>{count=10;filter()}
- $('nextPieces').onclick=()=>{count+=10;filter()}
- filter()
-
- $('examples').hidden=!example;
- $('examples').style.display=example?'flex':'none';
- $('out').replaceChildren();$('status').textContent='';
- $('info').textContent=(example?'Talabalar uchun namuna hujjatlar':[...new Set(rows.map(x=>x.title))].join(' · '))+' · '+entries.length+' parcha'+(available<=0?' · matn qisqartirildi':'');
- const freq=new Map();
- for(const s of entries)for(const w of s.words)freq.set(w,(freq.get(w)||0)+1);
- const score=s=>s.words.reduce((a,t)=>a+Math.log(1+freq.get(t)),0)/Math.sqrt(s.words.length);
- const best=entries.slice().sort((a,b)=>score(b)-score(a)).slice(0,3).sort((a,b)=>a.i-b.i);
- $('summary').replaceChildren(node('h2','Qisqa xulosa'));
- for(const s of best)$('summary').append(node('small',cite(s)),node('blockquote',s.text));
- if(!example)$('q').value='';
-}
-function lock(on){
- busy=on;
- for(const e of document.querySelectorAll('button,input,textarea'))e.disabled=on;
-}
-async function answer(){
- if(busy||!sentences.length)return;
- const q=$('q').value.trim(),words=[...new Set(roots(q))];
- $('out').replaceChildren();
- if(!words.length){$('status').textContent='Savolga muhim so‘zlarni kiriting.';return}
- lock(true);
- try{
-  const ranked=sentences.map(s=>({s,score:words.filter(t=>s.words.includes(t)).length/words.length}));
-  ranked.sort((a,b)=>b.score-a.score);
-  let mode='So‘z mosligi';
-  if($('semantic').checked){
-   const skip=$('skip');
-   skip.hidden=false;skip.disabled=false;
-   let stop,byUser=false;
-   const cancelled=new Promise((_,reject)=>{stop=()=>reject(Error('E5 timeout'))});
-   const timer=setTimeout(stop,90000);
-   skip.onclick=()=>{byUser=true;stop()};
-   try{
-    $('status').textContent='E5 yuklanmoqda…';
-    const e=await Promise.race([import('./e5.bundle.js'),cancelled]);
-    const query=await Promise.race([e.encode(q,true),cancelled]);
-    const batch=ranked.slice(0,32),scores=[];
-    for(const [i,item] of batch.entries()){
-     $('status').textContent='E5 · '+(i+1)+' / '+batch.length;
-     const s=item.s;s.emb??=await Promise.race([e.encode(s.text),cancelled]);
-     scores.push(.4*item.score+.6*Math.max(0,(e.dot(query,s.emb)-.7)/.3));
-    }
-    ranked.splice(batch.length);
-    batch.forEach((r,i)=>r.score=scores[i]);
-    ranked.sort((a,b)=>b.score-a.score);mode='E5 + so‘z mosligi · '+batch.length+' parcha';
-   }catch(e){
-    if(!byUser)console.warn(e);
-    $('semantic').checked=false;
-    mode=byUser?'So‘z mosligi':'E5 yuklanmadi, so‘z mosligi';
-   }finally{clearTimeout(timer);skip.hidden=true;skip.onclick=null}
-  }
-  const hits=ranked.filter(r=>r.score>=.17).slice(0,3);
-  $('status').textContent=hits.length?mode+' · Eng mos iqtiboslar':'Mos dalil topilmadi. Savolni aniqroq yozing.';
-  for(const {s} of hits){
-   const card=node('article',''),context=node('details','');
-   context.append(node('summary','Manbadagi kontekst'),node('p',sentences.slice(Math.max(0,s.i-1),s.i+2).filter(x=>cite(x)===cite(s)).map(x=>x.text).join(' ')));
-   card.append(node('strong',cite(s)),node('blockquote',s.text),context);$('out').append(card);
-  }
- }finally{lock(false)}
-}
-$('form').onsubmit=e=>{e.preventDefault();answer()};
-for(const b of $('examples').children)b.onclick=()=>{$('q').value=b.textContent;answer()};
-$('use').onclick=()=>{try{if(!$('text').value.trim())throw Error('Avval matn kiriting.');show([{title:'Kiritilgan matn',page:1,text:$('text').value}]);$('file').value=''}catch(e){$('info').textContent=e.message}};
-$('save').onclick=()=>save('hisobot.txt',[$('info').textContent,$('summary').innerText,$('q').value,$('status').textContent,$('out').innerText].join('\n\n'));
-$('file').onchange=async()=>{
- const files=[...$('file').files];if(!files.length)return;
- lock(true);$('status').textContent='';$('info').textContent='O‘qilmoqda…';$('summary').replaceChildren();$('out').replaceChildren();sentences=[];
- try{
-  if(files.length>6)throw Error('6 tagacha fayl tanlang.');
-  const rows=[];
-  for(const f of files)rows.push(...await read(f,$('lang').value,msg=>$('info').textContent=f.name+' · '+msg));
-  show(rows);
-  if(files.length>1)for(const f of files){
-   const row=sentences.find(r=>r.title===f.name);
-   if(row)$('summary').append(node('small',cite(row)),node('p',row.text.slice(0,400)));
-  }
- }catch(e){$('info').textContent='Fayl ochilmadi. '+e.message}
- finally{lock(false)}
-};
-function example(){
- if(!sample.length)return;
- $('file').value='';$('text').value='';$('q').value='Kitobni qaytarish muddati necha kun?';show(sample,true);answer();
-}
-$('demo').onclick=example;
-try{sample=await (await fetch('documents.json')).json();example()}catch(e){$('info').textContent='Namuna yuklanmadi. Matn kiriting.'}
-</script></body></html>
+<script src="fflate.js"></script><script src="tesseract.min.js"></script><script type="module" src="app.js"></script></body></html>

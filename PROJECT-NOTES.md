@@ -1,5 +1,15 @@
 # Loyiha yangiliklari
 
+## 2026-12-23 · Hujjat tuzilishi, xulosa va dalil
+
+BigSummarizer’ning mustaqil web ilovasida PDF satrlari va ustunlari koordinata bo‘yicha yig‘iladi. Menyu, port, Git yozuvlari va takroriy satrlar filtrlanadi. Takrorlanuvchi boblar uchun umumiy mavzu tavsifi va sahifalar ro‘yxati chiqadi. Qisqa, o‘rtacha, batafsil va professional rejimlar mavjud. Savol-javob oxirgi 20 savolni saqlaydi. Fikrni tekshirish, dalillar atrofini ko‘rish, aniq ibora qidirish va TXT hisobot qo‘shildi.
+
+Namuna uchun `./start-web.sh` orqali saytni oching. “Kitobni qaytarish muddati necha kun?” deb so‘rang. Hujjatdan 14 kun topiladi. “Kitobni qaytarish muddati 20 kun” fikrini tekshirsangiz, sonlar orasidagi farq ko‘rsatiladi. `node --test tests/test_web_summary.mjs` bilan 17 sinovni, `node benchmarks/web_eval.mjs` bilan olti matnli sinovni takrorlash mumkin.
+
+Sinovda ikki PDF, oltita faylli to‘plam, bo‘sh ustunli jadval va inglizcha OCR tekshirildi. O‘zbekcha XQuAD to‘plamidagi 1 190 savoldan 801 tasida birinchi natija to‘g‘ri sahifadan, 420 tasida shu parchada kutilgan javob matni ham bor edi. Sinov tartibi WEB.md faylida.
+
+Yangi model o‘qitilmadi. Ixtiyoriy DistilBART inglizcha matnni umumlashtiradi. NLLB o‘zbek, rus va ingliz tillari o‘rtasida tarjima qiladi. Ikkalasi uchun birinchi yuklash taxminan 1,28 GB. NLLB notijorat namoyish uchun ishlatiladi. E5 alohida tanlanadi. Generativ natija va tarjima xato qilishi mumkin. Raqam va ma’no mosligi tekshiruvi shubhali bo‘lsa, asl parcha saqlanadi. Har PDF uchun dastlabki 40 sahifa va to‘plamga jami 180 000 belgi chegarasi bor.
+
 ## 2026-12-22 · Amaliy sinov
 
 Hujjat yuklang. “Hujjat ichidan aniq iborani topish” bo‘limida fayl va iborani tanlang. Har bir mos parcha uchun hujjat nomi va sahifasi ko‘rinadi.

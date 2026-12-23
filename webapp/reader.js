@@ -1,3 +1,5 @@
+import {csvBlocks,tableBlocks} from './tables.mjs'
+import {pdfBlocks} from './pdf-layout.mjs'
 function xml(data){
  const doc=new DOMParser().parseFromString(fflate.strFromU8(data),'application/xml')
  if(doc.querySelector('parsererror,doctype')||doc.doctype)throw Error('Office fayl formati noto‘g‘ri')
@@ -15,19 +17,37 @@ function office(buf){
  if(blocked)throw Error('Office hujjatining hajmi katta.')
  if(files['word/document.xml']){
   const doc=xml(files['word/document.xml'])
-  return [tags(doc,'p').map(p=>tags(p,'t').map(t=>t.textContent).join('')).join('\n')]
+  return [tags(doc,'p').map(p=>{
+    const style=tags(p,'pStyle')[0]?.getAttribute('w:val')||''
+    const kind=/^(title|heading1)$/i.test(style)?'title':/^heading/i.test(style)?'heading':'text'
+    return {kind,text:tags(p,'t').map(t=>t.textContent).join('')}
+  })]
  }
  const strings=files['xl/sharedStrings.xml']?tags(xml(files['xl/sharedStrings.xml']),'si').map(x=>x.textContent):[]
- return Object.entries(files).filter(([k])=>k.includes('worksheets/')).sort(([a],[b])=>a.localeCompare(b,'en',{numeric:true})).map(([,f])=>tags(xml(f),'row').map(row=>tags(row,'c').map(c=>{
-  let v=tags(c,'v')[0]?.textContent??tags(c,'t')[0]?.textContent??''
-  return c.getAttribute('t')==='s'?(strings[Number(v)]||''):v
- }).join(' · ')).join('.\n'))
+ return Object.entries(files).filter(([k])=>k.includes('worksheets/')).sort(([a],[b])=>a.localeCompare(b,'en',{numeric:true})).map(([,f])=>{
+  const rows=tags(xml(f),'row').map(row=>{
+   const values=[]
+   for(const c of tags(row,'c')){
+    const v=tags(c,'v')[0]?.textContent??tags(c,'t')[0]?.textContent??''
+    const ref=c.getAttribute('r')?.match(/^[A-Z]{1,3}/)?.[0]
+    const column=ref?[...ref].reduce((n,t)=>26*n+t.charCodeAt(0)-64,0)-1:values.length
+    if(column<16384)values[column]=c.getAttribute('t')==='s'?(strings[Number(v)]||''):v
+   }
+   return values
+  })
+  return tableBlocks(rows)
+ })
 }
-export async function read(f,lang=null,progress=()=>{}){
+export async function read(f,lang=null,progress=()=>{},signal){
  if(!f||f.size>15*1024*1024)throw Error('Har bir fayl 15 MB gacha bo‘lsin.')
  const ext=f.name.split('.').at(-1).toLowerCase(),out=[]
  let left=180000
- const push=(v,page=1)=>{const text=v.slice(0,left);left-=text.length;if(text.trim())out.push({title:f.name,page,text})}
+ const push=(v,page=1,blocks=null)=>{
+  if(!left&&out.length){out.at(-1).truncated=true;return}
+  const text=v.slice(0,left)
+  left-=text.length
+  if(text.trim())out.push({title:f.name,page,text,blocks,truncated:text.length<v.length})
+ }
  const scan=async canvas=>{
   if(!lang)return ''
   const {ocr}=await import('./ocr.js')
@@ -39,21 +59,29 @@ export async function read(f,lang=null,progress=()=>{}){
   const doc=await pdfjs.getDocument({data:await f.arrayBuffer(),isEvalSupported:false,stopAtErrors:true,maxImageSize:16000000}).promise
   try{
    for(let i=1;i<=Math.min(40,doc.numPages)&&left>0;i++){
+    signal?.throwIfAborted()
     progress(f.name+' · '+i+' / '+doc.numPages)
     const page=await doc.getPage(i)
-    let text=(await page.getTextContent()).items.map(x=>x.str).join(' ').trim()
+    let blocks=pdfBlocks((await page.getTextContent()).items,page.getViewport({scale:1}).height)
+    let text=blocks.map(b=>b.text).join('\n')
     if(!text&&lang){
      const a=page.getViewport({scale:1}),v=page.getViewport({scale:Math.min(2,1750/Math.max(a.width,a.height))}),canvas=document.createElement('canvas')
      canvas.width=v.width;canvas.height=v.height
      await page.render({canvasContext:canvas.getContext('2d'),viewport:v}).promise
-     text=await scan(canvas)
+     blocks=null; text=await scan(canvas)
     }
-    push(text,i);page.cleanup()
+    push(text,i,blocks)
+    if(out.length&&(i===40||!left)&&doc.numPages>i)out.at(-1).truncated=true
+    page.cleanup()
    }
   }finally{await doc.destroy()}
  }else if(['docx','xlsx'].includes(ext)){
-  office(new Uint8Array(await f.arrayBuffer())).forEach((s,i)=>push(s,i+1))
- }else if(['txt','csv','md'].includes(ext))push(await f.text())
+  office(new Uint8Array(await f.arrayBuffer())).forEach((blocks,i)=>push(blocks.map(b=>b.text).join('\n'),i+1,blocks))
+ }else if(ext==='csv'){
+  const raw=await f.text(),blocks=csvBlocks(raw.slice(0,180000))
+  push(blocks.map(b=>b.text).join('\n'),1,blocks)
+  if(out.length&&raw.length>180000)out.at(-1).truncated=true
+ }else if(['txt','md'].includes(ext))push(await f.text())
  else if(lang&&['png','jpg','jpeg','webp'].includes(ext)){
   const img=await createImageBitmap(f)
   if(img.width*img.height>16e6){img.close();throw Error('16 megapikselgacha rasm tanlang')}

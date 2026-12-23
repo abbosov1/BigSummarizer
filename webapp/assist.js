@@ -97,7 +97,7 @@ for(const f of document.querySelectorAll('input[type=file]:not([hidden])')){
  if(page==='documents'){
   const s=get('#summary')
   bar(s).append(action('Xulosani nusxalash',()=>copy(s.innerText)))
-  get('#q').type='search'
+  get('#q').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();get('#form').requestSubmit()}})
  }
  if(page==='reviews'){
   if(get('#comments')){count(get('#comments'),null,'#analyse');return}

@@ -12,3 +12,5 @@
 /uzb.traineddata.gz
 /uzb_cyrl.traineddata.gz
 /worker.min.js
+/ort-wasm-simd-threaded.jsep.wasm
+/transformers.min.js

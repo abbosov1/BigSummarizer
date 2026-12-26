@@ -23,7 +23,7 @@ function runWorker(message,job){
     worker.postMessage(message)
   })
 }
-const numeric=s=>numbers(s.replace(/(?<=\d)[ \u00a0\u202f](?=\d{3}(?:\D|$))/g,'')).sort().join('|')
+const numeric=s=>numbers(s).sort().join('|')
 const identifiers=s=>s.match(/\b[A-Z][A-Z0-9]{1,10}\b/g)||[]
 function preservedIds(input,output){
   const names=identifiers(input)

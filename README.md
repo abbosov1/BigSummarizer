@@ -61,3 +61,13 @@ cd apps/web && npm run typecheck && npm run build
 - [Hardware Profile](docs/hardware_profile.md)
 - [Production Deployment](docs/deployment.md)
 - [Offline Setup Guide](docs/offline_setup.md)
+
+## Dalilda ishora, foiz va inkorni tekshirish
+
+Fikrni tekshirishda manba `Harorat −5 °C` bo‘lsa, `5 °C` uchun raqam farqi chiqadi. Foiz va oddiy son farqlanadi. Tarjimada `5 foiz`, `5 процентов` va `5%` mos keladi. Iqtibosda `ot` va `o‘t` farqlanadi.
+
+Bu qoidalar barcha o‘lchov birliklari, inkor doirasi yoki gapning mantiqiy to‘g‘riligini aniqlamaydi. Asl parchani tekshiring.
+
+```bash
+node --test tests/test_web_summary.mjs && node benchmarks/web_eval.mjs
+```

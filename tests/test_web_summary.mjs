@@ -131,3 +131,22 @@ test('A list of matching technical labels cannot conceal a changed subject',()=>
   assert.equal(groundedReturn(input,'O‘yinlarni PDF, CSV, XLSX, TXT va PNG dan ajratadi.'),false)
   assert.equal(faithfulTranslation(input,'Extract sentences from PDF, TXT and PNG.'),false)
 })
+
+test('Numeric evidence keeps sign and percent across all three languages',()=>{
+  assert.equal(checkClaim('5 °C','Harorat −5 °C.'),'number')
+  assert.equal(checkClaim('5','5%'),'number')
+  assert.equal(checkClaim('5%','5'),'number')
+  assert.equal(checkClaim('671','8 671 ta taklif'),'number')
+  assert.equal(faithfulTranslation('−4,5 foiz','-4.5 percent'),true)
+  assert.equal(faithfulTranslation('5 процентов','5%'),true)
+  assert.equal(faithfulTranslation('5 foiz','5'),false)
+  assert.equal(faithfulTranslation('Temperature −4','Harorat 4'),false)
+  assert.equal(faithfulDraft('Sales rose 10%.','Sales rose 10.'),false)
+})
+test('Exact quotes keep letters and contractions intact',()=>{
+  assert.equal(checkClaim('ot','O‘t.'),'inspect')
+  assert.equal(checkClaim('O‘t',"O't."),'quote')
+  assert.equal(checkClaim('Buyurtma keldi','Buyurtma kelmadi.'),'polarity')
+  assert.equal(checkClaim('It arrived',"It didn’t arrive."),'polarity')
+  assert.equal(checkClaim('Доставка одобрена','Доставка не одобрена.'),'polarity')
+})

@@ -252,21 +252,28 @@ export function topEvidence(ranked){
   }
   return rows
 }
+// Keep signs and percentages. A hyphen inside a date or range is a separator.
 export function numbers(s){
-  return (s.match(/\d+(?:[.,]\d+)?/g)||[]).map(x=>x.replace(',','.'))
+  const text=s.normalize('NFKC').replace(/−/gu,'-')
+    .replace(/(?<=\d) (?=\d{3}(?:\D|$))/gu,'')
+  const values=text.match(/(?:(?<![\p{L}\p{N}])[-+])?\d+(?:[.,]\d+)?(?:\s*(?:%|percent(?!\p{L})|foiz(?!\p{L})|процент(?:а|ов)?(?!\p{L})))?/giu)||[]
+  return values.map(x=>x.replace(/^\+/,'').replace(',','.').replace(/\s*[%\p{L}]+$/u,'%'))
+}
+function claimText(s){
+  return s.normalize('NFKC').toLowerCase().replace(/[‘’ʻʼ`]/gu,"'").replace(/\s+/g,' ').trim()
 }
 export function checkClaim(statement,evidence){
-  const a=normalize(statement).replace(/[.!?]+$/,'')
-  const b=normalize(evidence)
+  const a=claimText(statement).replace(/[.!?]+$/,'')
+  const b=claimText(evidence)
   if(a&&b.replace(/[.!?]+$/,'')===a)return 'quote'
   const set=new Set(numbers(evidence))
   if(numbers(statement).some(n=>!set.has(n)))return 'number'
-  const neg=s=>/(?:^|\s)(?:emas|yoq|not|never|no|не|нет)(?=\s|[.,]|$)|(?:maydi|magan|mayman)\b/iu.test(s)
+  const neg=s=>/(?:^|[^\p{L}])(?:emas|yo'?q|not|never|no|cannot|не|нет|никогда)(?!\p{L})|(?:maydi|magan|mayman|madi|n't)(?!\p{L})/iu.test(s)
   if(neg(a)!==neg(b))return 'polarity'
   let start=a?b.indexOf(a):-1
   while(start>=0){
     const end=start+a.length
-    if((!start||!/[\p{L}\d]/u.test(b[start-1]))&&(!b[end]||!/[\p{L}\d]/u.test(b[end])))return 'quote'
+    if((!start||!/[\p{L}\d']/u.test(b[start-1]))&&(!b[end]||!/[\p{L}\d']/u.test(b[end])))return 'quote'
     start=b.indexOf(a,start+1)
   }
   return 'inspect'

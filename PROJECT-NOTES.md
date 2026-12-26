@@ -1,5 +1,11 @@
 # Loyiha yangiliklari
 
+## 2026-12-26 · Dalilda ishora, foiz va inkorni tekshirish
+
+Fikrni tekshirishda manba `Harorat −5 °C` bo‘lsa, `5 °C` uchun raqam farqi chiqadi. Foiz va oddiy son farqlanadi. Tarjimada `5 foiz`, `5 процентов` va `5%` mos keladi. Iqtibosda `ot` va `o‘t` farqlanadi.
+
+Tekshirish uchun `node --test tests/test_web_summary.mjs && node benchmarks/web_eval.mjs` buyrug‘ini bajaring. Bu qoidalar barcha o‘lchov birliklari, inkor doirasi yoki gapning mantiqiy to‘g‘riligini aniqlamaydi. Asl parchani tekshiring.
+
 ## 2026-12-23 · Hujjat tuzilishi, xulosa va dalil
 
 BigSummarizer’ning mustaqil web ilovasida PDF satrlari va ustunlari koordinata bo‘yicha yig‘iladi. Menyu, port, Git yozuvlari va takroriy satrlar filtrlanadi. Takrorlanuvchi boblar uchun umumiy mavzu tavsifi va sahifalar ro‘yxati chiqadi. Qisqa, o‘rtacha, batafsil va professional rejimlar mavjud. Savol-javob oxirgi 20 savolni saqlaydi. Fikrni tekshirish, dalillar atrofini ko‘rish, aniq ibora qidirish va TXT hisobot qo‘shildi.

@@ -170,16 +170,22 @@ export function summarize(index,mode='short'){
   const cap={short:4,medium:8,detailed:22,professional:10}[mode]||4
   const ratio={short:.46,medium:.72,detailed:1,professional:.8}[mode]||.46
   const bound=Math.max(docs.size,Math.min(cap,Math.ceil(index.pool.length*ratio)))
+  // Lexical near-duplicates can still report different amounts, dates, signs or
+  // opposite outcomes. Keep the redundancy penalty, but do not discard those
+  // candidates solely for overlapping words. This is not a full entailment test.
+  const signatures=new Map(candidates.map(({r})=>[r.i,JSON.stringify([numbers(r.text),hasNegation(claimText(r.text))])]))
   function pick(test,role){
     let best=null,max=-Infinity
     for(const {r,score} of candidates){
       if(seen.has(r.i)||!test(r))continue
-      let sim=0
+      let sim=0,similarFacts=false
       for(const p of picked){
         const n=overlap(r.words,p.set)
-        sim=Math.max(sim,n/(p.set.size+r.words.length-n))
+        const similarity=n/(p.set.size+r.words.length-n)
+        sim=Math.max(sim,similarity)
+        if(similarity>.78&&signatures.get(r.i)===signatures.get(p.i))similarFacts=true
       }
-      if(sim>.78&&files.has(r.file))continue
+      if(similarFacts&&files.has(r.file))continue
       const key=r.section||r.group
       const adjusted=score-sim*1.8+(topics.has(key)?0:2.5)
       if(adjusted>max){max=adjusted;best=r}
@@ -395,14 +401,14 @@ export function numbers(s){
 function claimText(s){
   return s.normalize('NFKC').toLowerCase().replace(/[‘’ʻʼ`]/gu,"'").replace(/\s+/g,' ').trim()
 }
+const hasNegation=s=>/(?:^|[^\p{L}])(?:emas|yo'?q|not|never|no|cannot|не|нет|никогда)(?!\p{L})|(?:maydi|magan|mayman|madi|n't)(?!\p{L})/iu.test(s)
 export function checkClaim(statement,evidence){
   const a=claimText(statement).replace(/[.!?]+$/,'')
   const b=claimText(evidence)
   if(a&&b.replace(/[.!?]+$/,'')===a)return 'quote'
   const set=new Set(numbers(evidence))
   if(numbers(statement).some(n=>!set.has(n)))return 'number'
-  const neg=s=>/(?:^|[^\p{L}])(?:emas|yo'?q|not|never|no|cannot|не|нет|никогда)(?!\p{L})|(?:maydi|magan|mayman|madi|n't)(?!\p{L})/iu.test(s)
-  if(neg(a)!==neg(b))return 'polarity'
+  if(hasNegation(a)!==hasNegation(b))return 'polarity'
   let start=a?b.indexOf(a):-1
   while(start>=0){
     const end=start+a.length

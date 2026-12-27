@@ -1,14 +1,32 @@
 import {numbers,checkClaim,languageOf,tokens} from './analysis.mjs'
 
+// Ranking is sequential. Reuse its ONNX session between questions, with an idle limit.
+// Cancellation and errors always terminate the active worker, including its download.
+let idleRank,timerRank
+export function releaseRank(){
+  clearTimeout(timerRank)
+  idleRank?.terminate()
+  idleRank=null
+}
 function runWorker(message,job){
   job.signal.throwIfAborted()
   return new Promise((resolve,reject)=>{
-    const worker=new Worker('./inference.js',{type:'module'})
+    const rank=message.task==='rank'
+    const worker=rank&&idleRank||new Worker('./inference.js',{type:'module'})
+    if(rank){
+      clearTimeout(timerRank)
+      idleRank=null
+    }
     const abort=()=>finish(reject,job.signal.reason)
     const timer=setTimeout(()=>finish(reject,Error('Model uchun vaqt tugadi.')),600000)
     function finish(fn,value){
       job.signal.removeEventListener('abort',abort)
-      worker.terminate()
+      worker.onmessage=worker.onerror=null
+      if(rank&&fn===resolve){
+        releaseRank()
+        idleRank=worker
+        timerRank=setTimeout(releaseRank,90000)
+      }else worker.terminate()
       clearTimeout(timer)
       fn(value)
     }
@@ -23,7 +41,7 @@ function runWorker(message,job){
     worker.postMessage(message)
   })
 }
-const numeric=s=>numbers(s).sort().join('|')
+const numeric=s=>numbers(s.replace(/(?<=\d)[ \u00a0\u202f](?=\d{3}(?:\D|$))/g,'')).sort().join('|')
 const identifiers=s=>s.match(/\b[A-Z][A-Z0-9]{1,10}\b/g)||[]
 function preservedIds(input,output){
   const names=identifiers(input)
@@ -128,11 +146,25 @@ export async function buildDigest(selected,langs,target,generate,job){
 export async function semanticRank(hits,q,job){
   const best=hits.slice(0,24)
   if(!best.length)return hits
-  // Use a disposable worker so cancellation also releases ONNX and network requests.
+  // Store vectors on the active document only.
   const fresh=best.filter(x=>!x.r.emb)
   const {query,vectors}=await runWorker({task:'rank',question:q,items:fresh.map(x=>x.r.text)},job)
   fresh.forEach((x,i)=>x.r.emb=vectors[i])
   const dot=v=>v.reduce((sum,x,i)=>sum+x*query[i],0)
-  return best.map(x=>({...x,score:.5*x.score+.5*Math.max(0,(dot(x.r.emb)-.7)/.3)}))
+  return best.map(x=>{
+    const sim=dot(x.r.emb)
+    return {...x,sim,score:.5*x.score+.5*Math.max(0,(sim-.7)/.3)}
+  })
     .sort((a,b)=>b.score-a.score)
+}
+
+// Never present a pure embedding match as an exact answer. Show the source for review.
+export function semanticCandidates(view,ranked){
+  const selected=new Set(ranked.slice(0,8).map(h=>h.r))
+  const pool=view.pool
+  const left=24-selected.size
+  for(let i=0;i<Math.min(left,pool.length);i++){
+    selected.add(pool[pool.length<=left?i:Math.round(i*(pool.length-1)/(left-1))])
+  }
+  return [...selected].map(r=>({r,score:0}))
 }

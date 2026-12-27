@@ -180,3 +180,28 @@ test('A generated draft cannot silently omit, reorder or duplicate numeric facts
   assert.equal(faithfulDraft(source, 'Branch A accepted 14 applications.'),false)
   assert.equal(faithfulDraft(source, 'Branch A accepted 14 applications. Branch B accepted 20 applications.'),true)
 })
+
+// Browser app uses these modules, not the older app's selected rows directly.
+test('Reader guide retains action, deadline and fee in all three languages', async()=>{
+  const {guide}=await import('../webapp/reading.mjs')
+  const {digestRows}=await import('../webapp/study.mjs')
+  const cases=[
+  [
+    "uz",
+    "Ushbu hujjat umumiy ma’lumot uchun tayyorlangan. Komissiya hisobotni ko‘rib chiqdi. Seminar 15-yanvar kuni Samarqandda o‘tkaziladi. Ro‘yxatdan o‘tish muddati 10-yanvar. Ishtirok uchun to‘lov olinmaydi. Hisobot yakunlandi."
+  ],
+  [
+    "ru",
+    "Настоящий документ подготовлен для общего ознакомления. Комиссия рассмотрела отчёт. Семинар состоится 15 января в Самарканде. Регистрация заканчивается 10 января. Участие не требует оплаты. Документ был обновлён."
+  ],
+  [
+    "en",
+    "This document is provided for general information. The committee reviewed the report. The workshop takes place in Samarkand on January 15. Registration closes on January 10. Attendance is not charged. The document was updated."
+  ]
+]
+  for(const [lang,text] of cases){
+    const index=indexPages([page(text)])
+    const result=guide(index,digestRows(index,'short')).map(r=>r.text)
+    assert.ok(splitText(text).slice(2,5).every(s=>result.includes(s)),lang)
+  }
+})

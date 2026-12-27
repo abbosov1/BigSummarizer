@@ -54,10 +54,33 @@ function mergeTables(lines,normal){
   }
   return output
 }
-export function pdfBlocks(items,pageHeight=0){
+// PDFs may interleave two columns in drawing order. Only split where there is
+// a persistent gutter and multiple long lines on both sides, leaving tables intact.
+function readingOrder(runs,width,normal){
+  if(!width||runs.length<8)return runs
+  const middle=width/2
+  const side=r=>r.end<=middle+normal*.25&&r.x<middle*.7?1:
+    r.x>=middle-normal*.25&&r.end>middle*1.25?2:0
+  const wide=r=>r.text.length>=32&&r.size<=normal*1.16
+  if([1,2].some(n=>runs.filter(r=>wide(r)&&side(r)===n).length<4))return runs
+  if(runs.filter(r=>wide(r)&&!side(r)).length>runs.length*.2)return runs
+  const order=[...runs].sort((a,b)=>b.y-a.y||a.x-b.x),out=[]
+  let region=[]
+  function flush(){
+    out.push(...region.filter(r=>side(r)===1),...region.filter(r=>side(r)===2))
+    region=[]
+  }
+  for(const row of order){
+    if(!side(row)){flush();out.push(row)}
+    else region.push(row)
+  }
+  flush()
+  return out
+}
+export function pdfBlocks(items,pageHeight=0,pageWidth=0){
   const runs=lineRuns(items)
   const normal=bodySize(runs)
-  const lines=mergeTables(runs,normal)
+  const lines=mergeTables(readingOrder(runs,pageWidth,normal),normal)
   const result=[]
   const cells=new Map()
   // Pair large value / small label cards. A rectangular row of cards is data, not prose.

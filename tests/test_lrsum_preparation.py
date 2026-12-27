@@ -1,7 +1,7 @@
 """Dependency-free tests for the pinned corpus experiment."""
 import unittest
 from scripts.train_lrsum_mt5 import (
-    LANGUAGES, SPLITS, balanced_sample, fact_metrics, keys, numbers, prepare_rows, stratified_report,
+    LANGUAGES, SPLITS, balanced_sample, fact_metrics, keys, numbers, prepare_rows, stratified_report, checkpoint_options,
 )
 from scripts.lrsum_factuality import probes, review_template
 
@@ -48,6 +48,12 @@ class DatasetGate(unittest.TestCase):
         self.assertEqual(drops["eng/train/missing"], 1)
 
 class EvaluationGate(unittest.TestCase):
+    def test_checkpoint_options_preserve_default_and_bound_pilot_saves(self):
+        self.assertEqual(checkpoint_options(0), {"eval_strategy": "epoch", "save_strategy": "epoch"})
+        self.assertEqual(checkpoint_options(5), {"eval_strategy": "steps", "save_strategy": "steps", "eval_steps": 5, "save_steps": 5})
+        with self.assertRaises(ValueError):
+            checkpoint_options(-1)
+
     def test_numeric_match_cannot_distinguish_wrong_fact_roles(self):
         short = [r for r in probes() if r["kind"] == "role_assignment"]
         self.assertEqual({r["language"] for r in short}, {"en", "ru", "uz"})

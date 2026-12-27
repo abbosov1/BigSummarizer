@@ -1,7 +1,7 @@
 """Dependency-free tests for the pinned corpus experiment."""
 import unittest
 from scripts.train_lrsum_mt5 import (
-    LANGUAGES, SPLITS, balanced_sample, fact_metrics, keys, numbers, prepare_rows, stratified_report,
+    LANGUAGES, SPLITS, balanced_sample, fact_metrics, keys, numbers, prepare_rows, stratified_report, checkpoint_options,
 )
 from scripts.lrsum_factuality import probes, review_template
 
@@ -48,6 +48,12 @@ class DatasetGate(unittest.TestCase):
         self.assertEqual(drops["eng/train/missing"], 1)
 
 class EvaluationGate(unittest.TestCase):
+    def test_checkpoint_options_preserve_default_and_bound_pilot_saves(self):
+        self.assertEqual(checkpoint_options(0), {"eval_strategy": "epoch", "save_strategy": "epoch"})
+        self.assertEqual(checkpoint_options(5), {"eval_strategy": "steps", "save_strategy": "steps", "eval_steps": 5, "save_steps": 5})
+        with self.assertRaises(ValueError):
+            checkpoint_options(-1)
+
     def test_numeric_match_cannot_distinguish_wrong_fact_roles(self):
         short = [r for r in probes() if r["kind"] == "role_assignment"]
         self.assertEqual({r["language"] for r in short}, {"en", "ru", "uz"})
@@ -101,6 +107,86 @@ class EvaluationGate(unittest.TestCase):
             # Even a guessed correct tail cannot automatically clear a missing-context review.
             self.assertIsNone(record["review"]["inaccessible_tail_handled"])
             self.assertEqual(record["review"]["verdict"], "pending")
+
+
+class NotebookPilotGate(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import ast
+        import json
+        from pathlib import Path
+        notebook = json.loads((Path(__file__).resolve().parents[1] /
+                               "notebooks/mt5_gpu_pilot.ipynb").read_text())
+        cls.namespace = {}
+        for cell in notebook["cells"]:
+            if cell["cell_type"] != "code":
+                continue
+            tree = ast.parse("".join(cell["source"]))
+            # Test definitions without actually initiating network, install or GPU work.
+            if isinstance(tree.body[-1], ast.Expr) and isinstance(tree.body[-1].value, ast.Call):
+                self_call = tree.body[-1].value.func
+                if isinstance(self_call, ast.Name) and self_call.id == "pilot":
+                    tree.body.pop()
+            exec(compile(tree, "<pilot-notebook>", "exec"), cls.namespace)
+
+    def test_pilot_bound_pins_and_safe_default(self):
+        ns = self.namespace
+        self.assertEqual(ns["PARAMETERS"]["epochs"], 1)
+        self.assertEqual(ns["PARAMETERS"]["train_per_language"], 100)
+        self.assertEqual(ns["PARAMETERS"]["validation_per_language"], 20)
+        self.assertEqual(ns["PARAMETERS"]["test_per_language"], 20)
+        self.assertEqual(ns["PARAMETERS"]["checkpoint_steps"], 5)
+        self.assertRegex(ns["REVISION"], r"^[0-9a-f]{40}$")
+        self.assertTrue(all("==" in p for p in ns["PINS"]))
+        self.assertEqual(ns["PRIVATE_ROOT"], "")
+        self.assertFalse(ns["ALLOW_TEMPORARY"])
+
+    def test_gpu_absence_stops_before_work(self):
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        ns = self.namespace
+        fake_torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
+        with patch.dict(sys.modules, {"torch": fake_torch}), patch.dict(ns, {"run": lambda *a, **kw: self.fail("Work started without CUDA")}):
+            with self.assertRaisesRegex(RuntimeError, "No CUDA GPU"):
+                ns["pilot"]()
+
+    def test_preflight_rejects_insufficient_free_vram(self):
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        ns = self.namespace
+        fake_torch = SimpleNamespace(__version__="2.7.0",
+            cuda=SimpleNamespace(is_available=lambda: True, mem_get_info=lambda: (2*1024**3, 16*1024**3)))
+        with patch.dict(sys.modules, {"torch": fake_torch}):
+            with self.assertRaisesRegex(RuntimeError, "require 14 GiB"):
+                ns["check_gpu"]()
+
+    def test_checkpoint_selection_ignores_partial_state(self):
+        from types import SimpleNamespace
+        import json
+        ns = self.namespace
+
+        class FakeFile:
+            def __init__(self, name, present=True, payload=""):
+                self.name, self.present, self.payload = name, present, payload
+            def is_file(self): return self.present
+            def stat(self): return SimpleNamespace(st_size=1 if self.present else 0)
+            def read_text(self): return self.payload
+
+        class FakeCheckpoint:
+            def __init__(self, step, missing=None):
+                self.name, self.step, self.missing = f"checkpoint-{step}", step, missing
+            def is_dir(self): return True
+            def __truediv__(self, name):
+                return FakeFile(name, name != self.missing,
+                                json.dumps({"global_step": self.step}) if name == "trainer_state.json" else "")
+
+        older, newer, partial = FakeCheckpoint(5), FakeCheckpoint(10), FakeCheckpoint(15, "optimizer.pt")
+        folder = SimpleNamespace(glob=lambda _pattern: [older, newer, partial])
+        self.assertTrue(ns["valid_checkpoint"](newer))
+        self.assertFalse(ns["valid_checkpoint"](partial))
+        self.assertIs(ns["latest_checkpoint"](folder), newer)
 
 
 if __name__ == "__main__":

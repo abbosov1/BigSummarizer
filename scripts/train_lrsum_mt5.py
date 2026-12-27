@@ -151,6 +151,16 @@ def fact_metrics(row, prediction):
             "retained_reference_numbers": len(reference & predicted), "empty": int(not prediction.strip())}
 
 
+def checkpoint_options(interval):
+    """Use matched validation/save steps for recoverable GPU pilots; preserve epoch default."""
+    if interval < 0:
+        raise ValueError("Checkpoint interval cannot be negative")
+    if interval:
+        return {"eval_strategy": "steps", "save_strategy": "steps",
+                "eval_steps": interval, "save_steps": interval}
+    return {"eval_strategy": "epoch", "save_strategy": "epoch"}
+
+
 def train(args):
     import torch
     from datasets import Dataset
@@ -183,7 +193,7 @@ def train(args):
     config = Seq2SeqTrainingArguments(output_dir=str(args.output), seed=SEED, data_seed=SEED,
         num_train_epochs=args.epochs, learning_rate=2e-4, per_device_train_batch_size=1,
         per_device_eval_batch_size=1, gradient_accumulation_steps=16, gradient_checkpointing=True,
-        bf16=torch.cuda.is_bf16_supported(), fp16=False, eval_strategy="epoch", save_strategy="epoch",
+        bf16=torch.cuda.is_bf16_supported(), fp16=False, **checkpoint_options(args.checkpoint_steps),
         save_total_limit=2, load_best_model_at_end=True, metric_for_best_model="eval_loss",
         greater_is_better=False, report_to="none", logging_steps=25, predict_with_generate=False,
         push_to_hub=False)
@@ -193,6 +203,7 @@ def train(args):
     experiment = {"model": MODEL, "model_revision": MODEL_REV, "dataset_revision": CORPUS_REV,
         "train_count": len(training), "validation_count": len(validation),
         "source_tokens": args.source_tokens, "target_tokens": args.target_tokens, "epochs": args.epochs,
+        "checkpoint_steps": args.checkpoint_steps,
         "seed": SEED, "data_manifest": json.loads((args.data / "manifest.json").read_text())}
     args.output.mkdir(parents=True, exist_ok=True)
     metadata = args.output / "experiment.json"
@@ -314,6 +325,8 @@ def main():
     parser.add_argument("--validation-per-language", type=int, default=300)
     parser.add_argument("--test-per-language", type=int, default=300)
     parser.add_argument("--epochs", type=int, default=2)
+    parser.add_argument("--checkpoint-steps", type=int, default=0,
+                        help="Save and validate every N optimizer steps; default saves per epoch")
     parser.add_argument("--resume", default=None, help="Explicit Trainer checkpoint directory")
     args = parser.parse_args()
     if args.stage == "prepare":

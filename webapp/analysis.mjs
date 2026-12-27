@@ -25,6 +25,14 @@ const caution=/cheklov|chegara|ehtiyot|xavf|kamchilik|xato|o‘tkazib|kafolat|xa
 // Discard document-administration boilerplate only from summary candidates, not evidence.
 const boilerplate=/^(?:this document (?:is|was) (?:provided|prepared) for general (?:information|reference)|(?:the |this )document (?:was updated|has been updated)|ushbu hujjat umumiy ma[‘’ʻʼ']?lumot uchun tayyorlangan|hujjat yangilandi|hisobot yakunlandi|настоящий документ подготовлен для общего ознакомления|документ был обновлён)[.!]?$/iu
 const decision=/\b(?:registration (?:closes|ends)|deadline|due date|not charged|free of charge|no fee|must not|not approved|muddati|to[‘’ʻʼ']?lov olinmaydi|to[‘’ʻʼ']?lov talab qilinmaydi|bepul|taqiqlanadi|tasdiqlanmagan)\b|регистраци.{0,20} (?:заканчивается|закрывается)|крайний срок|не требует оплаты|бесплатн|не одобрен/iu
+// Specific constraints and outcomes deserve priority over administrative introductions.
+// Match on normalized text to tolerate Uzbek apostrophes and typography.
+function concreteSalience(text){
+  const s=normalize(text)
+  const constraint=/(?:^|[^\p{L}])(?:must|shall|required|cannot|not|never|prohibited|forbidden|without|nedostupno|kerak|lozim|shart|emas|yoq|taqiqlanadi|не|нет|нельзя|запрещен\p{L}*|обязан\p{L}*|необходим\p{L}*|без)(?!\p{L})|(?:maydi|magan|madi)(?!\p{L})/iu.test(s)
+  const quantity=/(?:\d+(?:[.,]\d+)?\s*(?:%|°\s*[cf]|(?:days?|weeks?|months?|hours?|minutes?|years?|dollars?|usd|eur|kun\p{L}*|hafta\p{L}*|oy\p{L}*|soat\p{L}*|daqiqa\p{L}*|foiz|som|nafar|дн\p{L}*|день|недел\p{L}*|месяц\p{L}*|час\p{L}*|минут\p{L}*|руб\p{L}*|человек|рабоч\p{L}*\s+дн\p{L}*|участник\p{L}*))(?!\p{L}))/iu.test(s)
+  return 1.25*Number(constraint)+.9*Number(quantity)
+}
 const numbered=/^\s*(?:\d{1,3}[.)]|[-•▪*])\s+/
 export function splitText(text){
   // A dot inside a number, hostname or version is not a sentence boundary.
@@ -126,7 +134,7 @@ function relevance(row,df,total){
   const n=row.words.length
   const central=row.words.reduce((v,w)=>v+Math.min(1,Math.log(df.get(w)||1)/Math.log(2+total)),0)/Math.max(1,n)
   const label=row.sub+' '+row.text
-  return central+Number(row.lead)*2.3-Number(command.test(row.text))*2.7+Number(important.test(label))*.62+Number(decision.test(row.text))*1.15+
+  return central+Number(row.lead)*.7-Number(command.test(row.text))*2.7+Number(important.test(label))*.62+Number(decision.test(row.text))*1.15+concreteSalience(row.text)+
     Number(/\d/.test(row.text))*.3+Number(/[.!]$/.test(row.text))*.45-
     Math.max(0,n-24)*.09-Number(numbered.test(row.text))*.18-Number(row.text.length<28)*.4
 }
@@ -183,7 +191,7 @@ export function summarize(index,mode='short'){
   }
   for(const file of docs.keys()){
     const start=pool.find(x=>x.file===file&&x.lead)
-    if(!start||!pick(r=>r.i===start.i&&!command.test(r.text),'overview'))pick(r=>r.file===file,'overview')
+    if(!start||!start.section||!pick(r=>r.i===start.i&&!command.test(r.text),'overview'))pick(r=>r.file===file,'overview')
   }
   if(mode!=='professional'&&docs.size===1){
     const heads=pool.filter(x=>x.lead&&x.section&&x.section!==picked[0]?.section)

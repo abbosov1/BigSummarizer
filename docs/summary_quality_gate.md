@@ -1,0 +1,12 @@
+# Source-summary factuality quality gate
+This patch reduces guaranteed first-sentence selection on untitled text and gives explicit restrictions, negation and concrete quantities a modest salience boost. It does not rewrite text or change extraction provenance, budget, or the browser neural backend.
+ 
+| Set (synthetic, short mode) | Previous recovery | Revised |
+| --- | ---: | ---: |
+| Development warehouse policies (3 languages, 9 marked facts) | 4/9 | 9/9 |
+| Frozen museum/service/lab and research fixtures (6 documents, 12 facts) | 12/12 | 12/12 |
+ 
+Both direct extractive summaries and the actual reader digest/guide preserve the same counts. All outputs in these fixtures are source-contained. The warehouse change trades away an uninformative introduction to preserve mandatory conditions; when summaries are short, this can sometimes omit useful contextual leads. These small synthetic tests are regression checks, not statistical proof of model quality, and do not evaluate OCR, complex narrative, real-world multilingual datasets, or paraphrasing safety. Existing tests are retained.
+
+## Fine-tuning release gate
+The repository includes dataset preparation and LoRA training under ai/training, but no new model weights were trained. For a roughly 580M multilingual starting point, mT5-base (Apache-2.0 model card) is a candidate, not yet quality-proven. First verify dataset rights for each language and gather deduplicated, human-validated article/summary pairs with source/date/license/provenance metadata. Split by source/document family before training; include domain-diverse negatives, numeric claims and Uzbek script variation. Tune multilingual seq2seq with LoRA (q/v attention projections, rank 8–16, small batches with gradient accumulation, checkpointing, early stopping on frozen multilingual validation); pick checkpoints by source-supported facts and summary relevance, not just ROUGE. Evaluate independent test sets per language against this extractive baseline, test omitted negation/numeric changes and adverse examples, and retain the source-backed fallback. A suitable GPU with sufficient VRAM, dependencies and permitted training storage is required; this run had ~9.7 GiB RAM, no GPU detected and no torch/transformers/datasets/peft. Do not publish a new checkpoint or label the web runtime as using one until reproducible training and evaluation demonstrate an improvement.

@@ -205,3 +205,64 @@ test('Reader guide retains action, deadline and fee in all three languages', asy
     assert.ok(splitText(text).slice(2,5).every(s=>result.includes(s)),lang)
   }
 })
+
+// Frozen authored contrast suite: two required statements per document, followed
+// by same-fact redundancy controls. This is not a population benchmark.
+// Baseline 7067baec: 7/12 contrast statements; 1/6 complete pairs in both modes.
+test('Reader digest preserves contrasting near-duplicate facts and suppresses redundant ones',async()=>{
+  const {digestRows}=await import('../webapp/study.mjs')
+  const cases=[
+    ["en-count",
+     "The monthly operating report confirms that the central public library received 148 new books for its permanent reading collection during the January reporting period.",
+     "The monthly operating report confirms that the central public library received 183 new books for its permanent reading collection during the February reporting period.",2],
+    ["ru-count",
+     "Ежемесячный отчёт подтверждает, что центральная городская библиотека получила 148 новых книг для постоянного читательского фонда за январский отчётный период.",
+     "Ежемесячный отчёт подтверждает, что центральная городская библиотека получила 183 новых книг для постоянного читательского фонда за февральский отчётный период.",2],
+    ["uz-count",
+     "Oylik hisobotga ko‘ra markaziy shahar kutubxonasi doimiy kitob fondini yangilash dasturi doirasida yanvar oyida 148 ta yangi kitob qabul qildi.",
+     "Oylik hisobotga ko‘ra markaziy shahar kutubxonasi doimiy kitob fondini yangilash dasturi doirasida fevral oyida 183 ta yangi kitob qabul qildi.",2],
+    ["en-neg",
+     "In the annual independent safety review the emergency evacuation procedure for the western municipal building was approved by the oversight committee.",
+     "In the annual independent safety review the emergency evacuation procedure for the eastern municipal building was not approved by the oversight committee.",2],
+    ["ru-neg",
+     "В ежегодной независимой проверке безопасности процедура аварийной эвакуации западного муниципального здания была одобрена специальной надзорной комиссией.",
+     "В ежегодной независимой проверке безопасности процедура аварийной эвакуации восточного муниципального здания не была одобрена специальной надзорной комиссией.",2],
+    ["uz-neg",
+     "Yillik mustaqil xavfsizlik tekshiruvida g‘arbiy jamoat binosining favqulodda evakuatsiya tartibi maxsus nazorat komissiyasi tomonidan rasman tasdiqlandi.",
+     "Yillik mustaqil xavfsizlik tekshiruvida sharqiy jamoat binosining favqulodda evakuatsiya tartibi maxsus nazorat komissiyasi tomonidan rasman tasdiqlanmadi.",2],
+    ["en-same",
+     "The monthly operating report confirms that the central public library received 148 new books for its permanent reading collection during the January reporting period.",
+     "The monthly operating report confirms that this central public library received 148 new books for its permanent reading collection during the January reporting period.",1],
+    ["ru-same",
+     "Ежемесячный отчёт подтверждает, что центральная городская библиотека получила 148 новых книг для постоянного читательского фонда за январский отчётный период.",
+     "Ежемесячный отчёт подтверждает, что эта центральная городская библиотека получила 148 новых книг для постоянного читательского фонда за январский отчётный период.",1],
+    ["uz-same",
+     "Oylik hisobotga ko‘ra markaziy shahar kutubxonasi doimiy kitob fondini yangilash dasturi doirasida yanvar oyida 148 ta yangi kitob qabul qildi.",
+     "Oylik hisobotga ko‘ra ushbu markaziy shahar kutubxonasi doimiy kitob fondini yangilash dasturi doirasida yanvar oyida 148 ta yangi kitob qabul qildi.",1],
+    ["ordered-values",
+     "The district performance report confirms that the northern branch enrolled 14 students and the southern branch enrolled 20 students during the trial period.",
+     "The district performance report confirms that the northern branch enrolled 20 students and the southern branch enrolled 14 students during the trial period.",2],
+    ["signed-values",
+     "The independent meteorological report for the northern monitoring station recorded a daily average temperature of −5 °C during the January sampling interval.",
+     "The independent meteorological report for the southern monitoring station recorded a daily average temperature of 5 °C during the January sampling interval.",2],
+    ["percent-value",
+     "The annual assessment recorded 5% for the northern branch in the final independent performance audit of the completed monitoring programme.",
+     "The annual assessment recorded 5 points for the southern branch in the final independent performance audit of the completed monitoring programme.",2],
+    ["formatted-value",
+     "The annual monitoring report confirms that the municipal library received 8 671 books for the newly registered reading programme during the reporting year.",
+     "The annual monitoring report confirms that the municipal library received 8671 books for the newly registered reading programme during the reporting year.",1],
+    ["punctuation",
+     "The independent monitoring report confirms that the city library collected 148 new books for the permanent reading collection during January.",
+     "The independent monitoring report confirms that the city library collected 148 new books for the permanent reading collection during January!",1]
+  ]
+  for(const [name,first,second,expected] of cases){
+    const db=indexPages([page(first+' '+second)])
+    assert.equal(db.pool.length,2,name)
+    for(const mode of ['medium','detailed']){
+      const rows=digestRows(db,mode)
+      assert.equal(rows.length,expected,name+' '+mode)
+      assert.ok(rows.every(r=>r.page===1&&db.entries[r.i].text===r.text),name+' original source')
+      if(expected===2)assert.deepEqual(rows.map(r=>r.text),[first,second],name+' '+mode+' both statements')
+    }
+  }
+})

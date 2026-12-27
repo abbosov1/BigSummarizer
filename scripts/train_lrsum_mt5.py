@@ -84,16 +84,29 @@ def write_prepared(directory, raw):
     return manifest
 
 
+def load_pinned_parquet():
+    """Read exact revision shards directly, without mutable viewer/cache state."""
+    import io
+    import urllib.request
+    from concurrent.futures import ThreadPoolExecutor
+    import pyarrow.parquet as pq
+
+    def fetch(pair):
+        config, split = pair
+        url = f"https://huggingface.co/datasets/{CORPUS}/resolve/{CORPUS_REV}/{config}/{split}-00000-of-00001.parquet"
+        with urllib.request.urlopen(url, timeout=120) as response:
+            table = pq.read_table(io.BytesIO(response.read()))
+        expected = EXPECTED[config][SPLITS.index(split)]
+        if table.num_rows != expected:
+            raise ValueError(f"Unexpected pinned split size {config}/{split}")
+        return pair, table.to_pylist()
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return dict(pool.map(fetch, [(config, split) for config in LANGUAGES for split in SPLITS]))
+
+
 def fetch_data(directory):
-    from datasets import load_dataset
-    raw = {}
-    for config in LANGUAGES:
-        dataset = load_dataset(CORPUS, config, revision=CORPUS_REV)
-        for split, expected in zip(SPLITS, EXPECTED[config]):
-            if len(dataset[split]) != expected:
-                raise ValueError(f"Unexpected pinned split size {config}/{split}")
-            raw[(config, split)] = dataset[split]
-    print(json.dumps(write_prepared(directory, raw), indent=2))
+    print(json.dumps(write_prepared(directory, load_pinned_parquet()), indent=2))
 
 
 def read_prepared(directory, split):

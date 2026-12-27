@@ -207,10 +207,44 @@ def train(args):
     tokenizer.save_pretrained(args.output / "adapter")
 
 
+def aggregate_metrics(group):
+    """Aggregate one comparable stratum; no false zero mean when it is empty."""
+    summary = {"count": len(group)}
+    for name in ("candidate", "extractive"):
+        metrics = [r[name + "_metrics"] for r in group]
+        summary[name] = {
+            "rouge1": (sum(m["rouge1"] for m in metrics) / len(metrics)) if metrics else None,
+            "unsupported_number_outputs": sum(m["unsupported_numbers"] > 0 for m in metrics),
+            "reference_numbers": sum(m["reference_numbers"] for m in metrics),
+            "retained_reference_numbers": sum(m["retained_reference_numbers"] for m in metrics),
+            "empty_outputs": sum(m["empty"] for m in metrics),
+        }
+    return summary
+
+
+def stratified_report(results):
+    report = {"human_review_required": True, "auto_promotion": False,
+              "promotion_status": "blocked_pending_manual_review",
+              "metric_warning": "Number-set matches and ROUGE do not establish role or factual correctness.",
+              "comparison_warning": "Candidate sees token-limited context; extractive baseline sees full document.",
+              "languages": {}}
+    for lang in LANGUAGES.values():
+        group = [row for row in results if row["language"] == lang]
+        truncated = [row for row in group if row["truncated"]]
+        untruncated = [row for row in group if not row["truncated"]]
+        item = aggregate_metrics(group)
+        item["source_truncated"] = len(truncated)
+        item["strata"] = {"truncated": aggregate_metrics(truncated),
+                          "untruncated": aggregate_metrics(untruncated)}
+        report["languages"][lang] = item
+    return report
+
+
 def evaluate(args):
     import torch
     from peft import PeftModel
     from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+    from scripts.lrsum_factuality import probes, review_template
     from ai.evaluation.metrics import compute_rouge
     from ai.inference.summarizer import ExtractiveSummarizer, SummarizationParams
     if not torch.cuda.is_available():
@@ -225,34 +259,45 @@ def evaluate(args):
     baseline = ExtractiveSummarizer()
     rows = balanced_sample(read_prepared(args.data, "test"), args.test_per_language)
     results = []
+    manual_cases = []
+
+    def generate(row):
+        full = tokenizer(input_text(row), truncation=False)
+        input_tokens = len(full["input_ids"])
+        truncated = input_tokens > experiment["source_tokens"]
+        batch = tokenizer(input_text(row), return_tensors="pt", truncation=True,
+                          max_length=experiment["source_tokens"]).to("cuda")
+        visible_context = tokenizer.decode(batch["input_ids"][0], skip_special_tokens=True)
+        ids = model.generate(**batch, max_new_tokens=experiment["target_tokens"],
+                             num_beams=4, do_sample=False)
+        predicted = tokenizer.decode(ids[0], skip_special_tokens=True)
+        extractive = baseline.summarize(row["title"] + " " + row["text"],
+            SummarizationParams(max_length=90, min_length=15)).summary
+        return predicted, extractive, truncated, input_tokens, visible_context
+
     with torch.inference_mode():
         for row in rows:
-            full = tokenizer(input_text(row), truncation=False)
-            truncated = len(full["input_ids"]) > experiment["source_tokens"]
-            batch = tokenizer(input_text(row), return_tensors="pt", truncation=True,
-                              max_length=experiment["source_tokens"]).to("cuda")
-            ids = model.generate(**batch, max_new_tokens=experiment["target_tokens"], num_beams=4, do_sample=False)
-            predicted = tokenizer.decode(ids[0], skip_special_tokens=True)
-            extractive = baseline.summarize(row["title"] + " " + row["text"],
-                SummarizationParams(max_length=90, min_length=15)).summary
+            predicted, extractive, truncated, input_tokens, visible_context = generate(row)
             entry = {"id": row["id"], "url": row["url"], "language": row["language"],
-                     "truncated": truncated, "reference": row["summary"], "candidate": predicted,
-                     "extractive": extractive}
+                     "truncated": truncated, "input_tokens": input_tokens, "reference": row["summary"],
+                     "full_source": row["title"] + "\n" + row["text"], "candidate_visible_context": visible_context,
+                     "candidate": predicted, "extractive": extractive}
             for name, prediction in (("candidate", predicted), ("extractive", extractive)):
                 entry[name + "_metrics"] = {**fact_metrics(row, prediction), **compute_rouge(prediction, row["summary"])}
             results.append(entry)
-    report = {"human_review_required": True, "auto_promotion": False, "languages": {}}
-    for lang in LANGUAGES.values():
-        group = [row for row in results if row["language"] == lang]
-        item = {"count": len(group), "source_truncated": sum(r["truncated"] for r in group)}
-        for name in ("candidate", "extractive"):
-            metrics = [r[name + "_metrics"] for r in group]
-            item[name] = {"rouge1": sum(m["rouge1"] for m in metrics) / len(metrics),
-                "unsupported_number_outputs": sum(m["unsupported_numbers"] > 0 for m in metrics),
-                "reference_numbers": sum(m["reference_numbers"] for m in metrics),
-                "retained_reference_numbers": sum(m["retained_reference_numbers"] for m in metrics),
-                "empty_outputs": sum(m["empty"] for m in metrics)}
-        report["languages"][lang] = item
+        for row in probes():
+            predicted, extractive, truncated, _, visible_context = generate(row)
+            manual_cases.append(review_template(row, predicted, extractive,
+                source_truncated=truncated, visible_context=visible_context))
+
+    report = stratified_report(results)
+    report["manual_fixture_count"] = len(manual_cases)
+    report["manual_review_file"] = "manual_factuality_review.json"
+    review = {"status": "pending", "promotion_allowed": False,
+              "heldout_sample_review": "pending", "reviewer": None,
+              "instructions": "Review all frozen probes and stratified held-out samples. Check roles, negation, names, quantities, units, critical omissions, and source visibility. Reject unsupported or critical errors; inaccessible facts require source-grounded fallback. Numeric metrics alone cannot clear review.",
+              "cases": manual_cases}
+    (args.output / "manual_factuality_review.json").write_text(json.dumps(review, ensure_ascii=False, indent=2))
     (args.output / "heldout_report.json").write_text(json.dumps(report, indent=2))
     (args.output / "heldout_predictions.jsonl").write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in results))
     print(json.dumps(report, indent=2))

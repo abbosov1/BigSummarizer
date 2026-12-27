@@ -1,3 +1,4 @@
+import {maxChars} from './limits.mjs'
 // Keep the relationship between a column and its value when extracting a table.
 export function tableBlocks(rows){
   if(!rows.length)return []
@@ -17,7 +18,7 @@ export function tableBlocks(rows){
     const text=values.join(' · ')
     blocks.push({kind:hasHeader&&!i?'heading':'fact',text})
     length+=text.length
-    if(length>=180000)break
+    if(length>=maxChars)break
   }
   return blocks
 }

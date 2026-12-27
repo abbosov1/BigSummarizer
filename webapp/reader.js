@@ -1,3 +1,4 @@
+import {maxChars,maxPages,maxMiB} from './limits.mjs'
 import {csvBlocks,tableBlocks} from './tables.mjs'
 import {pdfBlocks} from './pdf-layout.mjs'
 function xml(data){
@@ -39,9 +40,9 @@ function office(buf){
  })
 }
 export async function read(f,lang=null,progress=()=>{},signal){
- if(!f||f.size>15*1024*1024)throw Error('Har bir fayl 15 MB gacha bo‘lsin.')
+ if(!f||f.size>maxMiB*1024*1024)throw Error('Har bir fayl 35 MB gacha bo‘lsin.')
  const ext=f.name.split('.').at(-1).toLowerCase(),out=[]
- let left=180000
+ let left=maxChars
  const push=(v,page=1,blocks=null)=>{
   if(!left&&out.length){out.at(-1).truncated=true;return}
   const text=v.slice(0,left)
@@ -58,29 +59,40 @@ export async function read(f,lang=null,progress=()=>{},signal){
   pdfjs.GlobalWorkerOptions.workerSrc='./pdf.worker.min.mjs'
   const doc=await pdfjs.getDocument({data:await f.arrayBuffer(),isEvalSupported:false,stopAtErrors:true,maxImageSize:16000000}).promise
   try{
-   for(let i=1;i<=Math.min(40,doc.numPages)&&left>0;i++){
+   for(let i=1;i<=Math.min(maxPages,doc.numPages)&&left>0;i++){
     signal?.throwIfAborted()
     progress(f.name+' · '+i+' / '+doc.numPages)
     const page=await doc.getPage(i)
-    let blocks=pdfBlocks((await page.getTextContent()).items,page.getViewport({scale:1}).height)
+    const viewport=page.getViewport({scale:1})
+    let blocks=pdfBlocks((await page.getTextContent()).items,viewport.height,viewport.width)
     let text=blocks.map(b=>b.text).join('\n')
-    if(!text&&lang){
+    let scanned=false
+    // A scanned page may have a searchable footer or just a page number.
+    const imagePage=lang&&text.length<85&&(await page.getOperatorList()).fnArray.some(op=>
+       op===pdfjs.OPS.paintImageXObject||op===pdfjs.OPS.paintInlineImageXObject)
+    if((imagePage||!text)&&lang){
      const a=page.getViewport({scale:1}),v=page.getViewport({scale:Math.min(2,1750/Math.max(a.width,a.height))}),canvas=document.createElement('canvas')
      canvas.width=v.width;canvas.height=v.height
      await page.render({canvasContext:canvas.getContext('2d'),viewport:v}).promise
-     blocks=null; text=await scan(canvas)
+     const result=await scan(canvas)
+     if(result.length>text.length){blocks=null; text=result;scanned=true}
+     canvas.width=canvas.height=0
     }
-    push(text,i,blocks)
-    if(out.length&&(i===40||!left)&&doc.numPages>i)out.at(-1).truncated=true
+    signal?.throwIfAborted()
+    if(text.trim()){
+     push(text,i,blocks)
+     Object.assign(out.at(-1),{scanned,totalPages:doc.numPages})
+    }
+    if(out.length&&(i===maxPages||!left)&&doc.numPages>i)out.at(-1).truncated=true
     page.cleanup()
    }
   }finally{await doc.destroy()}
  }else if(['docx','xlsx'].includes(ext)){
   office(new Uint8Array(await f.arrayBuffer())).forEach((blocks,i)=>push(blocks.map(b=>b.text).join('\n'),i+1,blocks))
  }else if(ext==='csv'){
-  const raw=await f.text(),blocks=csvBlocks(raw.slice(0,180000))
+  const raw=await f.text(),blocks=csvBlocks(raw.slice(0,maxChars))
   push(blocks.map(b=>b.text).join('\n'),1,blocks)
-  if(out.length&&raw.length>180000)out.at(-1).truncated=true
+  if(out.length&&raw.length>maxChars)out.at(-1).truncated=true
  }else if(['txt','md'].includes(ext))push(await f.text())
  else if(lang&&['png','jpg','jpeg','webp'].includes(ext)){
   const img=await createImageBitmap(f)

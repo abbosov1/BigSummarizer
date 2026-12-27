@@ -1,6 +1,12 @@
 // The evidence index is independent of model downloads and the DOM.
 const ignore=new Set(('bir bilan qachon necha nechta qanday qiladi ega nima uchun biladi ishlaydi yana mumkin yoki nima qaysi qancha bormi haqida ham uchun edi va uni bu shu esa hamda bor buni qay degan ayt u the an a what why how does can and from are is of it to in did do where when which tell about at for this that on by has have i we he she his her they their who was и не на как это по из в во ли о или для от когда что сколько можно есть он она где какой какие этот этим').split(/\s+/))
 export const normalize=s=>s.normalize('NFKC').toLowerCase().replace(/[‘’ʻʼ'`]/gu,'').replace(/\s+/g,' ').trim()
+// Normalize a copy for matching only. Keep the source script and text for quotes.
+const cyrillic=new Map([...'абвгдеёжзийклмнопрстуфхцчшщъыьэюяўқғҳ'].map((c,i)=>
+  [c,'a b v g d e yo j z i y k l m n o p r s t u f x ts ch sh sh - i - e yu ya o q g h'.split(' ')[i]]))
+export function searchForm(s){
+  return normalize(s).replace(/(^|[\sаеёиоуэюя])е/g,'$1ye').replace(/[а-яёўқғҳ]/gu,c=>cyrillic.get(c)==='-'?'':cyrillic.get(c))
+}
 const lex=s=>normalize(s).match(/\p{L}[\p{L}\p{N}]*|\d+(?:[.,]\d+)*/gu)||[]
 // Keep short stems when common Uzbek case endings exceed the usual prefix window.
 function stem(word){
@@ -16,6 +22,17 @@ const command=/(?:\b(?:bosing|tanlang|yuklang|oching|kiriting|solishtiring|teksh
 const meta=/(?:↗|https?:\/\/|(?:^|\s)(?:www\.|localhost:|127\.0\.0\.1|\.\/|\/(?:media|home|usr)\/)|\bgit\s+[0-9a-f]{6,}|\bport\s+\d{3,5}\b|\b[A-Z_]{3,}=\S+|^(?:[\s\d./–-]+|(?:page|sahifa|стр\.)\s*\d+)$)/iu
 const important=/natija|xulosa|aniqla|o‘sdi|oshdi|kamaydi|aniqlik|asosiy|muddat|risk|results?|conclu|increase|reduc|found|findings?|итог|вывод|результат|снизил|увелич/iu
 const caution=/cheklov|chegara|ehtiyot|xavf|kamchilik|xato|o‘tkazib|kafolat|xatar|yetarli emas|tasdiqlanmagan|risk|limit|uncertain|caution|failure|риск|огранич|ошиб/iu
+// Discard document-administration boilerplate only from summary candidates, not evidence.
+const boilerplate=/^(?:this document (?:is|was) (?:provided|prepared) for general (?:information|reference)|(?:the |this )document (?:was updated|has been updated)|ushbu hujjat umumiy ma[‘’ʻʼ']?lumot uchun tayyorlangan|hujjat yangilandi|hisobot yakunlandi|настоящий документ подготовлен для общего ознакомления|документ был обновлён)[.!]?$/iu
+const decision=/\b(?:registration (?:closes|ends)|deadline|due date|not charged|free of charge|no fee|must not|not approved|muddati|to[‘’ʻʼ']?lov olinmaydi|to[‘’ʻʼ']?lov talab qilinmaydi|bepul|taqiqlanadi|tasdiqlanmagan)\b|регистраци.{0,20} (?:заканчивается|закрывается)|крайний срок|не требует оплаты|бесплатн|не одобрен/iu
+// Specific constraints and outcomes deserve priority over administrative introductions.
+// Match on normalized text to tolerate Uzbek apostrophes and typography.
+function concreteSalience(text){
+  const s=normalize(text)
+  const constraint=/(?:^|[^\p{L}])(?:must|shall|required|cannot|not|never|prohibited|forbidden|without|nedostupno|kerak|lozim|shart|emas|yoq|taqiqlanadi|не|нет|нельзя|запрещен\p{L}*|обязан\p{L}*|необходим\p{L}*|без)(?!\p{L})|(?:maydi|magan|madi)(?!\p{L})/iu.test(s)
+  const quantity=/(?:\d+(?:[.,]\d+)?\s*(?:%|°\s*[cf]|(?:days?|weeks?|months?|hours?|minutes?|years?|dollars?|usd|eur|kun\p{L}*|hafta\p{L}*|oy\p{L}*|soat\p{L}*|daqiqa\p{L}*|foiz|som|nafar|дн\p{L}*|день|недел\p{L}*|месяц\p{L}*|час\p{L}*|минут\p{L}*|руб\p{L}*|человек|рабоч\p{L}*\s+дн\p{L}*|участник\p{L}*))(?!\p{L}))/iu.test(s)
+  return 1.25*Number(constraint)+.9*Number(quantity)
+}
 const numbered=/^\s*(?:\d{1,3}[.)]|[-•▪*])\s+/
 export function splitText(text){
   // A dot inside a number, hostname or version is not a sentence boundary.
@@ -51,9 +68,9 @@ function rawBlocks(page){
     return {kind:heading?'heading':'text',text:text.replace(/^#{1,6}\s/,'')}
   })
 }
-export function indexPages(pages){
+export function indexPages(pages,capacity=180000){
   const entries=[],docs=new Map(),repetitions=new Map()
-  let left=180000,clipped=false
+  let left=capacity,clipped=false
   for(const page of pages){
     if(left<=0){clipped=true;break}
     const file=page.file??page.title
@@ -63,10 +80,13 @@ export function indexPages(pages){
     let lead=true
     for(const block of rawBlocks(page)){
       if(left<=0){clipped=true;break}
-      let text=block.text.trim()
+      let text=block.text.trim().replace(/\u00ad/g,'')
       if(!text)continue
       if(text.length>left){text=text.slice(0,left);clipped=true}
       left-=text.length+1
+      // A linked row heading in an exported report often precedes several table cells.
+      const tableLabel=text.match(/^([\p{L}][\p{L}\d ’‘\-]{2,54})\s*↗(?:\s+[a-f0-9]{7,12}\s*↗)?$/iu)
+      if(tableLabel){doc.sub=tableLabel[1].trim();continue}
       const title=block.kind==='title'&&!/^\d+(?:[., ]\d+)*\s*(?:mln|s|%|gb|mb)?$/i.test(text)
       const heading=block.kind==='heading'||title
       if(title&&!meta.test(text)){
@@ -114,7 +134,7 @@ function relevance(row,df,total){
   const n=row.words.length
   const central=row.words.reduce((v,w)=>v+Math.min(1,Math.log(df.get(w)||1)/Math.log(2+total)),0)/Math.max(1,n)
   const label=row.sub+' '+row.text
-  return central+Number(row.lead)*2.3-Number(command.test(row.text))*2.7+Number(important.test(label))*.62+
+  return central+Number(row.lead)*.7-Number(command.test(row.text))*2.7+Number(important.test(label))*.62+Number(decision.test(row.text))*1.15+concreteSalience(row.text)+
     Number(/\d/.test(row.text))*.3+Number(/[.!]$/.test(row.text))*.45-
     Math.max(0,n-24)*.09-Number(numbered.test(row.text))*.18-Number(row.text.length<28)*.4
 }
@@ -128,7 +148,9 @@ function groups(rows){
 }
 export const modes={short:'Qisqa',medium:'O‘rtacha',detailed:'Batafsil',professional:'Professional'}
 export function summarize(index,mode='short'){
-  const {pool,docs}=index
+  const {docs}=index
+  const meaningfulFiles=new Set(index.pool.filter(r=>!boilerplate.test(r.text)).map(r=>r.file))
+  const pool=index.pool.filter(r=>!meaningfulFiles.has(r.file)||!boilerplate.test(r.text))
   if(!pool.length)return []
   const df=new Map()
   for(const r of pool)for(const w of r.words)df.set(w,(df.get(w)||0)+1)
@@ -147,7 +169,7 @@ export function summarize(index,mode='short'){
   const picked=[],seen=new Set(),files=new Set(),topics=new Set()
   const cap={short:4,medium:8,detailed:22,professional:10}[mode]||4
   const ratio={short:.46,medium:.72,detailed:1,professional:.8}[mode]||.46
-  const bound=Math.max(docs.size,Math.min(cap,Math.ceil(pool.length*ratio)))
+  const bound=Math.max(docs.size,Math.min(cap,Math.ceil(index.pool.length*ratio)))
   function pick(test,role){
     let best=null,max=-Infinity
     for(const {r,score} of candidates){
@@ -169,7 +191,7 @@ export function summarize(index,mode='short'){
   }
   for(const file of docs.keys()){
     const start=pool.find(x=>x.file===file&&x.lead)
-    if(!start||!pick(r=>r.i===start.i&&!command.test(r.text),'overview'))pick(r=>r.file===file,'overview')
+    if(!start||!start.section||!pick(r=>r.i===start.i&&!command.test(r.text),'overview'))pick(r=>r.file===file,'overview')
   }
   if(mode!=='professional'&&docs.size===1){
     const heads=pool.filter(x=>x.lead&&x.section&&x.section!==picked[0]?.section)
@@ -177,7 +199,7 @@ export function summarize(index,mode='short'){
     if(byTitle.length>2){
       const count=Math.min(bound-picked.length,byTitle.length)
       for(let i=0;i<count;i++){
-        const name=byTitle[Math.floor(i*byTitle.length/count)]
+        const name=byTitle[count===1?0:Math.round(i*(byTitle.length-1)/(count-1))]
         pick(r=>r.section===name,'body')
       }
     }
@@ -192,55 +214,166 @@ export function summarize(index,mode='short'){
   return mode==='professional'?picked:picked.sort((a,b)=>a.i-b.i)
 }
 
-export function rank(index,q,previous=null){
-  const query=tokens(q),terms=new Set(query)
-  const follow=!!previous&&(/^(?:u(?:ning|nda|ni)?|bu|shu|ular|unda|yana|it|its|that|they|when|what about)\b|^(?:а|его|он|их)\s/iu.test(q.trim())||/chi\s*\??$/iu.test(q.trim()))
-  const context=follow?tokens(previous.question+' '+previous.hit.section):[]
-  if(!terms.size)return []
-  const freq=new Map()
-  for(const r of index.entries)for(const w of r.words)if(terms.has(w))freq.set(w,(freq.get(w)||0)+1)
-  const weight=w=>Math.log(2+(index.entries.length+1)/(1+(freq.get(w)||0)))
-  const weights=query.map(weight)
-  const total=weights.reduce((s,w)=>s+w,0)||1
-  const ranked=[]
-  const phrase=normalize(q).replace(/[?!.]+$/g,'')
-  const numeric=/nech|qancha|how many|how much|сколько|qachon|yil|when|когда/i.test(q)
+// Retain full words for rare names. The old five-letter key alone conflated e.g.
+// "Toshkent" and "Toshkentda" correctly, but also "kitob" and "kitobxon".
+const questionWords=new Set('kim kimni kimga kimning kimlar nimani nimaga nimalar nimadan nimada nima nega nechanchi nechta qayer qayerga qayerda qayerdan qanday qanaqa qanchaga qanchalik qay biri edi bering tushuntiring ayting korsating menga shuni haqida deyilgan yozilgan sanab gapirib qiling kerak bolgan boldi boladi qilgan qildi qiladi qachongacha please would could should were will many much tell explain describe about its как почему кто какая какой чего где куда объясни расскажи этом'.split(' '))
+function content(s){
+  return [...new Set(lex(s).filter(w=>!ignore.has(w)&&!questionWords.has(w))
+    .map(w=>/[а-яёўқғҳ]/u.test(w)?searchForm(w):w)
+    .filter(w=>!ignore.has(w)&&!questionWords.has(w)&&(w.length>1||/^\d$/.test(w))))]
+}
+const suffix=/(?:lar)?(?:ning|idan|ini|iga|ida|dan|ga|ni|da|lar|mi|dagi|gacha|lari|ning|si|i)$/u
+function root(w){
+  const x=w.replace(suffix,'')
+  return x.length>=3?x:w
+}
+const related=[
+  ['fayl','hujjat','file','document'],
+  ['sarflandi','ishlatildi','foydalanildi','spent'],
+  ['miqdor','soni','jami','count','amount'],
+  ['muddat','muddati','sana','sanas','vaqt','vaqti','deadline','qachon'],
+  ['tolov','narx','narxi','qiymat','cost','price'],
+  ['oshdi','osdi','kopaydi','ortdi','increase','grew'],
+  ['kamaydi','pasaydi','qisqardi','decreased','fell'],
+  ['xavf','xatar','risk','cheklov','cheklovlar','kamchilik','limitations'],
+  ['maqsad','vazifa','goal','objective','purpose'],
+  ['kitob','kitobi','kitobni'],['yopiq','ochiq','open','closed'],['sababi','sabab','reason','because'],
+  ['talaba','student'],['grant','stipendiya','scholarship'],['ariza','application'],
+  ['ijara','rent'],['sotuv','sale'],['daromad','revenue'],['xarajat','xarajatlar','expenses']
+].map(list=>new Set(list.map(root)))
+function closeness(a,b){
+  if(a===b)return 1
+  if(/^\d/.test(a)||/^\d/.test(b))return 0
+  if(root(a)===root(b))return .95
+  if(a.length>=4&&b.length>=4){
+    let n=0
+    while(n<Math.min(a.length,b.length)&&a[n]===b[n])n++
+    if(n>=4&&n===Math.min(a.length,b.length))return .88
+    if(n>=5)return .52+.35*n/Math.max(a.length,b.length)
+    if(n===4&&Math.max(a.length,b.length)<=7)return .63
+  }
+  return 0
+}
+function searchIndex(index){
+  if(index.search)return index.search
+  const byTerm=new Map(),byPrefix=new Map(),fields=[],rows=[]
   for(const r of index.entries){
-    if(r.noise||r.heading||r.repeat||r.text.length<4)continue
-    const body=new Set(r.words),topic=r.topic
-    const hits=query.filter(w=>body.has(w))
-    const linked=follow&&previous.hit.file===r.file&&(previous.hit.page===r.page||(r.section&&previous.hit.section===r.section))
-    const topicHits=query.filter(w=>topic.has(w)&&!body.has(w)).length
-    const shared=hits.length+topicHits
-    if(!shared)continue
-    const match=query.reduce((s,w,i)=>s+weights[i]*(body.has(w)?1:topic.has(w)?.74:0),0)/total
-    // Neighbor evidence may disambiguate a passage but cannot serve as an answer by itself.
-    const neighbors=new Set()
-    for(const i of [r.i-2,r.i-1,r.i+1,r.i+2]){
-      const x=index.entries[i]
-      if(!x||r.file!==x.file||r.page!==x.page||r.section!==x.section||x.noise||x.repeat)continue
-      for(const w of x.words)if(terms.has(w))neighbors.add(w)
+    if(r.noise||r.heading||r.repeat||r.text.length<3)continue
+    const words=content(r.text)
+    const labels=content([r.section,r.sub].join(' '))
+    fields[r.i]={words,labels}
+    rows.push(r)
+    for(const term of new Set([...words,...labels])){
+      byTerm.set(term,1+(byTerm.get(term)||0))
+      const prefix=term.slice(0,3)
+      if(!byPrefix.has(prefix))byPrefix.set(prefix,new Set())
+      byPrefix.get(prefix).add(term)
     }
-    const support=query.reduce((s,w,i)=>s+(neighbors.has(w)&&!body.has(w)&&!topic.has(w)?weights[i]:0),0)/total
-    let score=match+.43*support
-    if(r.fact&&hits.length)score+=.50*match
-    if(r.narrative&&r.lead&&r.section&&topicHits)score+=.32
-    if(phrase&&r.key.includes(phrase))score+=.25
-    if(linked)score+=.31
-    if(context.length)score+=.13*overlap(context,body)/context.length
-    if(r.narrative)score+=.055
-    if(numeric&&/\d/.test(r.text))score+=.16
-    ranked.push({r,score,coverage:match,shared,linked,support})
+  }
+  return index.search={byTerm,byPrefix,fields,rows}
+}
+function wordScores(term,db){
+  const scores=new Map()
+  const synonyms=related.find(list=>list.has(root(term)))
+  for(const word of db.byPrefix.get(term.slice(0,3))||[]){
+    const value=closeness(term,word)
+    if(value)scores.set(word,value)
+  }
+  if(synonyms)for(const key of synonyms){
+    for(const word of db.byPrefix.get(key.slice(0,3))||[]){
+      if(root(word)===key&&!scores.has(word))scores.set(word,.66)
+    }
+  }
+  let freq=0
+  for(const [word,score] of scores)freq+=db.byTerm.get(word)*score
+  const idf=Math.log(1+(db.rows.length+1)/(1+freq))
+  // Unknown words may be a paraphrase. Still count them against answerability.
+  const weight=freq?Math.min(5,idf+.45):2.65
+  return {scores,weight}
+}
+const maxScore=(words,map)=>words.reduce((s,w)=>Math.max(s,map.get(w)||0),0)
+const timeQuestion=/qachon|qaysi (?:yil|oy|sana)|nechanchi|when|когда/i
+const numericQuestion=/nech|qancha|how many|how much|сколько/i
+const timeValue=/\b(?:1\d{3}|20\d\d|\d+[ -]?(?:yil|oy|kun|soat)|yanvar|fevral|mart|aprel|may|iyun|iyul|avgust|sentabr|oktabr|noyabr|dekabr)|\d+:\d+|\d+[- ]\p{L}+(?:gacha|ber)/iu
+export function isFollow(q){
+  return /^(?:u(?:ning|nda|ni)?|bu|shu|ular|bunda|buni|unda|yana|it|its|that|they|what about)\b|^(?:а|его|он|их)\s|[- ]?chi\s*\??$/iu.test(q.trim())
+}
+export function rank(index,q,previous=null){
+  const db=searchIndex(index)
+  const normalized=searchForm(q)
+  const follow=!!previous&&isFollow(q)
+  const query=content(q.replace(/-chi\s*\??$/i,''))
+  if(!query.length&&follow)query.push(...content(previous.question).slice(0,5))
+  if(!query.length)return []
+  const context=follow?tokens(previous.question+' '+previous.hit.section):[]
+  const terms=query.slice(0,32).map(t=>wordScores(t,db))
+  const total=terms.reduce((n,t)=>n+t.weight,0)
+  const ranked=[],phrase=normalize(q).replace(/[?!.]+$/g,'')
+  const numeric=numericQuestion.test(q)||numericQuestion.test(normalized),time=timeQuestion.test(q)||timeQuestion.test(normalized)
+  const unitName=normalized.match(/\b(?:necha|qancha)\s+(kun|yil|oy|soat|daqiqa|hafta|foiz|som|dollar)/)?.[1]
+  const unit=unitName?new RegExp('(?:\\d|bir|ikki|uch|tort|besh|olti|yetti|sakkiz|toqqiz|on)\\s*[-–]?\\s*'+(unitName==='foiz'?'(?:foiz|%)':unitName==='dollar'?'(?:dollar|usd)':unitName)):null
+  const counted=normalized.match(/\bnechta\s+(\p{L}+)/u)?.[1]
+  const direct=[]
+  for(const r of db.rows){
+    const {words,labels}=db.fields[r.i]
+    const body=terms.map(t=>maxScore(words,t.scores))
+    const match=terms.map((t,i)=>Math.max(body[i],.76*maxScore(labels,t.scores)))
+    direct[r.i]={match,body}
+  }
+  for(const r of db.rows){
+    const {match,body}=direct[r.i]
+    const shared=match.filter(x=>x>=.46).length
+    if(!shared)continue
+    let coverage=0,support=0,exact=0,bodyCount=0
+    const neighbors=[]
+    for(const delta of [-2,-1,1,2]){
+      const row=(index.all||index.entries)[r.i+delta]
+      if(row&&direct[row.i]&&row.file===r.file&&row.page===r.page&&row.section===r.section)
+        neighbors.push({m:direct[row.i].body,weight:Math.abs(delta)===1?1:.65})
+    }
+    for(const [i,t] of terms.entries()){
+      const w=t.weight/total
+      coverage+=w*match[i]
+      exact+=w*Number(body[i]>=.93)
+      bodyCount+=Number(body[i]>.5)
+      const near=neighbors.reduce((v,n)=>Math.max(v,n.m[i]*n.weight),0)
+      support+=w*Math.max(0,near-match[i])
+    }
+    const linked=follow&&previous.hit.file===r.file&&(previous.hit.page===r.page||(r.section&&previous.hit.section===r.section))
+    let score=coverage+.42*support+.12*exact+.045*Math.min(bodyCount,4)
+    if(r.fact&&bodyCount)score+=.20*coverage
+    if(r.narrative&&r.lead&&r.section&&shared>bodyCount)score+=.22
+    if(phrase&&r.key.includes(phrase))score+=.26
+    if(linked)score+=.33
+    if(context.length)score+=.13*overlap(context,new Set(r.words))/context.length
+    if(r.narrative)score+=.04
+    if(unit)score+=unit.test(searchForm(r.text))?.35:-.15
+    if(/nechta|how many|сколько/i.test(q)&&/\d\s*(?:ta(?:gacha|dan|ga|si)?\b|документ|files?\b|items?\b)/iu.test(r.text))score+=.22
+    if(counted&&/\d/.test(r.key)&&db.fields[r.i].words.some(w=>closeness(counted,w)>.8))score+=.28
+    if(numeric&&/\d|\b(?:bir|ikki|uch|tort|besh|olti|yetti|sakkiz|toqqiz|on)\b/.test(r.key))score+=.13
+    if(time&&timeValue.test(r.key))score+=.15
+    if(/[?][”’»]?$/.test(r.text))score-=.2
+    ranked.push({r,score,coverage,shared,linked,support,terms:terms.length,bodyCount,wrongUnit:!!unit&&!unit.test(searchForm(r.text))})
   }
   return ranked.sort((a,b)=>b.score-a.score||a.r.i-b.r.i)
 }
+// A topic name alone does not support attributing an author, owner or place.
+export function namedSubject(q){
+  const term=searchForm(q).match(/(?:^|\s)(\p{L}{3,}i)\s+(?:kim|qayerda|qaerda|qayerdan)\b/u)?.[1]
+  return term&&!/(?:ni|chi)$/.test(term)&&!questionWords.has(term)&&!ignore.has(term)?term:''
+}
+export function supportsSubject(row,term){
+  const base=root(term)
+  return !term||lex(searchForm([row.section,row.sub,row.text].join(' '))).some(w=>
+    root(w)===base||w===base||w.startsWith(base)&&/^(?:si|i|lar|ning|dan|da|ga)$/.test(w.slice(base.length)))
+}
 export function supported(hit,q){
-  if(!hit||/javobi yo[‘’']q|no answer|нет ответа/iu.test(hit.r.text))return false
-  const n=tokens(q).length
-  if(!n)return false
-  return hit.coverage>=.38&&hit.shared>=Math.min(n,2)||hit.shared===1&&hit.coverage>=.56||
-    hit.linked&&hit.shared>0&&hit.coverage>=.31||
-    hit.shared>=1&&hit.coverage>=.22&&hit.coverage+hit.support>=.59
+  if(!hit||hit.wrongUnit||/javobi yo[‘’']q|no answer|нет ответа/iu.test(hit.r.text))return false
+  if(!supportsSubject(hit.r,namedSubject(q)))return false
+  const {coverage:c,shared:n,support:s,terms:t}=hit
+  if(n>=2&&c>=.31||n>=3&&c>=.23||n===1&&c>=.54)return true
+  if(hit.linked&&n&&c>=.28)return true
+  return t>1&&n>=1&&c>=.20&&c+s>=.57
 }
 export function topEvidence(ranked){
   const rows=[]
@@ -285,7 +418,7 @@ export function outlineDigest(index){
   const chapters=[]
   for(const row of index.entries){
     if(row.major&&!row.noise){
-      const label=index.entries[row.i-1]
+      const label=(index.all||index.entries)[row.i-1]
       const category=label&&!label.noise&&!label.heading&&label.page===row.page&&
         /^[\p{Lu}\s‘’ʻʼ'–-]{3,55}$/u.test(label.text)?label.text.toLowerCase():''
       chapters.push({row,category,subheads:new Set()})

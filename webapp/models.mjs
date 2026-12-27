@@ -36,7 +36,9 @@ export function faithfulTranslation(input,output){
 }
 export function faithfulDraft(input,output){
   if(!output||!preservedIds(input,output)||['number','polarity'].includes(checkClaim(output,input)))return false
-  if(numbers(input).length&&!numbers(output).length)return false
+  // A generated digest must preserve every selected written value, including order.
+// Different order can silently reassign values to subjects. When uncertain, keep citations.
+  if(numbers(input).join('|')!==numbers(output).join('|'))return false
   const source=new Set(tokens(input))
   const words=tokens(output)
   return words.length>=2&&words.filter(t=>source.has(t)).length>=.56*words.length&&

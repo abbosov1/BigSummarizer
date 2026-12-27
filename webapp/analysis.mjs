@@ -16,6 +16,9 @@ const command=/(?:\b(?:bosing|tanlang|yuklang|oching|kiriting|solishtiring|teksh
 const meta=/(?:↗|https?:\/\/|(?:^|\s)(?:www\.|localhost:|127\.0\.0\.1|\.\/|\/(?:media|home|usr)\/)|\bgit\s+[0-9a-f]{6,}|\bport\s+\d{3,5}\b|\b[A-Z_]{3,}=\S+|^(?:[\s\d./–-]+|(?:page|sahifa|стр\.)\s*\d+)$)/iu
 const important=/natija|xulosa|aniqla|o‘sdi|oshdi|kamaydi|aniqlik|asosiy|muddat|risk|results?|conclu|increase|reduc|found|findings?|итог|вывод|результат|снизил|увелич/iu
 const caution=/cheklov|chegara|ehtiyot|xavf|kamchilik|xato|o‘tkazib|kafolat|xatar|yetarli emas|tasdiqlanmagan|risk|limit|uncertain|caution|failure|риск|огранич|ошиб/iu
+// Discard document-administration boilerplate only from summary candidates, not evidence.
+const boilerplate=/^(?:this document (?:is|was) (?:provided|prepared) for general (?:information|reference)|(?:the |this )document (?:was updated|has been updated)|ushbu hujjat umumiy ma[‘’ʻʼ']?lumot uchun tayyorlangan|hujjat yangilandi|hisobot yakunlandi|настоящий документ подготовлен для общего ознакомления|документ был обновлён)[.!]?$/iu
+const decision=/\b(?:registration (?:closes|ends)|deadline|due date|not charged|free of charge|no fee|must not|not approved|muddati|to[‘’ʻʼ']?lov olinmaydi|to[‘’ʻʼ']?lov talab qilinmaydi|bepul|taqiqlanadi|tasdiqlanmagan)\b|регистраци.{0,20} (?:заканчивается|закрывается)|крайний срок|не требует оплаты|бесплатн|не одобрен/iu
 const numbered=/^\s*(?:\d{1,3}[.)]|[-•▪*])\s+/
 export function splitText(text){
   // A dot inside a number, hostname or version is not a sentence boundary.
@@ -114,7 +117,7 @@ function relevance(row,df,total){
   const n=row.words.length
   const central=row.words.reduce((v,w)=>v+Math.min(1,Math.log(df.get(w)||1)/Math.log(2+total)),0)/Math.max(1,n)
   const label=row.sub+' '+row.text
-  return central+Number(row.lead)*2.3-Number(command.test(row.text))*2.7+Number(important.test(label))*.62+
+  return central+Number(row.lead)*2.3-Number(command.test(row.text))*2.7+Number(important.test(label))*.62+Number(decision.test(row.text))*1.15+
     Number(/\d/.test(row.text))*.3+Number(/[.!]$/.test(row.text))*.45-
     Math.max(0,n-24)*.09-Number(numbered.test(row.text))*.18-Number(row.text.length<28)*.4
 }
@@ -128,7 +131,9 @@ function groups(rows){
 }
 export const modes={short:'Qisqa',medium:'O‘rtacha',detailed:'Batafsil',professional:'Professional'}
 export function summarize(index,mode='short'){
-  const {pool,docs}=index
+  const {docs}=index
+  const meaningfulFiles=new Set(index.pool.filter(r=>!boilerplate.test(r.text)).map(r=>r.file))
+  const pool=index.pool.filter(r=>!meaningfulFiles.has(r.file)||!boilerplate.test(r.text))
   if(!pool.length)return []
   const df=new Map()
   for(const r of pool)for(const w of r.words)df.set(w,(df.get(w)||0)+1)
@@ -147,7 +152,7 @@ export function summarize(index,mode='short'){
   const picked=[],seen=new Set(),files=new Set(),topics=new Set()
   const cap={short:4,medium:8,detailed:22,professional:10}[mode]||4
   const ratio={short:.46,medium:.72,detailed:1,professional:.8}[mode]||.46
-  const bound=Math.max(docs.size,Math.min(cap,Math.ceil(pool.length*ratio)))
+  const bound=Math.max(docs.size,Math.min(cap,Math.ceil(index.pool.length*ratio)))
   function pick(test,role){
     let best=null,max=-Infinity
     for(const {r,score} of candidates){

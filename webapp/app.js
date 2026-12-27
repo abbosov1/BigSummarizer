@@ -129,7 +129,7 @@ function model(generate){
       set('aiStatus','Hujjat tanlangan tilda. Tilni sozlamalarda o‘zgartirish mumkin.')
       return
     }
-    const inputs=generate&&mode==='short'&&index.pool.length<=4?index.pool:selected
+    const inputs=selected
     const groups=await buildDigest(inputs,langs,target,generate,job)
     job.signal.throwIfAborted()
     const failed=groups.filter(g=>!g.text).length

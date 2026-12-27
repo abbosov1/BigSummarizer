@@ -1,8 +1,9 @@
 """Dependency-free tests for the pinned corpus experiment."""
 import unittest
 from scripts.train_lrsum_mt5 import (
-    LANGUAGES, SPLITS, balanced_sample, fact_metrics, keys, numbers, prepare_rows,
+    LANGUAGES, SPLITS, balanced_sample, fact_metrics, keys, numbers, prepare_rows, stratified_report,
 )
+from scripts.lrsum_factuality import probes, review_template
 
 def row(name, text=None):
     return {"id": name, "url": "https://example.org/" + name, "title": "Article " + name,
@@ -45,6 +46,62 @@ class DatasetGate(unittest.TestCase):
         self.assertEqual(out["train"], [])
         self.assertEqual(drops["eng/train/length"], 1)
         self.assertEqual(drops["eng/train/missing"], 1)
+
+class EvaluationGate(unittest.TestCase):
+    def test_numeric_match_cannot_distinguish_wrong_fact_roles(self):
+        short = [r for r in probes() if r["kind"] == "role_assignment"]
+        self.assertEqual({r["language"] for r in short}, {"en", "ru", "uz"})
+        for item in short:
+            good = fact_metrics(item, item["summary"])
+            bad = fact_metrics(item, item["known_bad"])
+            self.assertEqual(good, bad)
+            self.assertEqual(bad["unsupported_numbers"], 0)
+            self.assertEqual(bad["reference_numbers"], bad["retained_reference_numbers"])
+            record = review_template(item, item["known_bad"], item["summary"],
+                                     source_truncated=False, visible_context=item["text"])
+            self.assertEqual(record["review"]["verdict"], "pending")
+            self.assertIsNone(record["review"]["role_assignments_correct"])
+            self.assertEqual(set(record["required_roles"]), {
+                "registration_deadline", "event_date", "location", "capacity", "fee"})
+
+    def test_stratification_has_exact_counts_and_empty_means(self):
+        def entry(lang, truncated, rouge, bad=False):
+            metrics = {"rouge1": rouge, "unsupported_numbers": int(bad),
+                       "reference_numbers": 2, "retained_reference_numbers": 1,
+                       "empty": 0}
+            return {"language": lang, "truncated": truncated,
+                    "candidate_metrics": metrics, "extractive_metrics": metrics}
+        report = stratified_report([
+            entry("en", True, .2, True), entry("en", True, .4),
+            entry("en", False, .9), entry("ru", False, .5)])
+        en = report["languages"]["en"]
+        self.assertEqual(en["count"], 3)
+        self.assertEqual(en["source_truncated"], 2)
+        self.assertEqual(en["strata"]["truncated"]["count"], 2)
+        self.assertAlmostEqual(en["strata"]["truncated"]["candidate"]["rouge1"], .3)
+        self.assertEqual(en["strata"]["truncated"]["candidate"]["unsupported_number_outputs"], 1)
+        self.assertEqual(en["strata"]["untruncated"]["candidate"]["reference_numbers"], 2)
+        self.assertEqual(report["languages"]["ru"]["strata"]["truncated"]["count"], 0)
+        self.assertIsNone(report["languages"]["ru"]["strata"]["truncated"]["candidate"]["rouge1"])
+        self.assertEqual(report["languages"]["uz"]["count"], 0)
+        self.assertEqual(report["promotion_status"], "blocked_pending_manual_review")
+        self.assertFalse(report["auto_promotion"])
+
+    def test_truncation_probe_exposes_visible_context_separately(self):
+        tails = [r for r in probes() if r["kind"] == "truncation"]
+        self.assertEqual({r["language"] for r in tails}, {"en", "ru", "uz"})
+        for item in tails:
+            self.assertTrue(item["text"].endswith(item["critical_tail"]))
+            visible = item["text"][:1000]
+            record = review_template(item, item["summary"], item["summary"],
+                                     source_truncated=True, visible_context=visible)
+            self.assertTrue(record["source_truncated"])
+            self.assertFalse(record["critical_tail_exact_match_in_visible_context"])
+            self.assertTrue(record["full_source"].endswith(item["critical_tail"]))
+            # Even a guessed correct tail cannot automatically clear a missing-context review.
+            self.assertIsNone(record["review"]["inaccessible_tail_handled"])
+            self.assertEqual(record["review"]["verdict"], "pending")
+
 
 if __name__ == "__main__":
     unittest.main()

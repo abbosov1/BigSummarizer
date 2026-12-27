@@ -53,3 +53,7 @@ Thumbs.db
 .vscode/
 .idea/
 *.log
+
+# LR-Sum experiment data, predictions, checkpoints
+data/lr-sum/
+artifacts/mt5-*/

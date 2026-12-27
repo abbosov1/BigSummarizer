@@ -20,3 +20,5 @@ jobs:
           python-version: '3.11'
       - name: Compile Python (not an API integration test)
         run: python -m compileall -q ai apps scripts benchmarks tests serve_web.py
+      - name: Offline corpus preparation regression
+        run: python -m unittest discover -s tests -p test_lrsum_preparation.py

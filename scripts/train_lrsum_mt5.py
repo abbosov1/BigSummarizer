@@ -1,0 +1,283 @@
+"""Pinned LR-Sum data preparation and mT5-base LoRA experiment, never auto-publishes."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import random
+import re
+import unicodedata
+from collections import Counter
+from pathlib import Path
+from urllib.parse import urlsplit
+
+CORPUS = "bltlab/lr-sum"
+CORPUS_REV = "deb2e73ce53e42ceda31297a991afa138ee665a8"
+MODEL = "google/mt5-base"
+MODEL_REV = "2eb15465c5dd7f72a8f7984306ad05ebc3dd1e1f"
+LANGUAGES = {"eng": "en", "rus": "ru", "uzb": "uz"}
+SPLITS = ("test", "validation", "train")  # Prefer held-out rows if duplicates occur.
+EXPECTED = {"eng": (2622, 2621, 20976), "rus": (1351, 1351, 10812), "uzb": (1196, 1195, 9568)}
+PREFIX = {"en": "Summarize: ", "ru": "Кратко изложи: ", "uz": "Qisqacha mazmuni: "}
+SEED = 42
+
+
+def clean(value):
+    return " ".join(unicodedata.normalize("NFC", str(value or "")).split())
+
+
+def fingerprint(value):
+    return hashlib.sha256(clean(value).casefold().encode()).hexdigest()
+
+
+def keys(row):
+    url = urlsplit(row["url"])
+    return {
+        ("source", fingerprint(row["text"])),
+        ("title", fingerprint(row["title"])),
+        ("id", row["id"]),
+        ("url", (url.netloc.lower() + url.path).rstrip("/")),
+    }
+
+
+def prepare_rows(raw):
+    """Retain official splits; deduplicate across all languages by article identity/title/text."""
+    output = {split: [] for split in SPLITS}
+    drops = Counter()
+    seen = set()
+    for split in SPLITS:
+        for config, lang in LANGUAGES.items():
+            for source in raw[(config, split)]:
+                row = {k: clean(source.get(k)) for k in ("id", "url", "title", "text", "summary")}
+                url = urlsplit(row["url"])
+                if not all(row.values()) or url.scheme not in ("https", "http") or not url.netloc:
+                    drops[(config, split, "missing")] += 1
+                    continue
+                identities = keys(row)
+                if seen.intersection(identities):
+                    drops[(config, split, "duplicate")] += 1
+                    continue
+                seen.update(identities)
+                if len(row["text"].split()) < 20 or not 5 <= len(row["summary"].split()) < len(row["text"].split()):
+                    drops[(config, split, "length")] += 1
+                    continue
+                row.update(language=lang, config=config, split=split, license="CC BY 4.0",
+                           dataset=CORPUS, revision=CORPUS_REV)
+                output[split].append(row)
+    return output, {"/".join(k): n for k, n in sorted(drops.items())}
+
+
+def write_prepared(directory, raw):
+    output, drops = prepare_rows(raw)
+    directory.mkdir(parents=True, exist_ok=True)
+    manifest = {"dataset": CORPUS, "revision": CORPUS_REV, "license": "CC BY 4.0",
+                "model": MODEL, "model_revision": MODEL_REV, "excluded": drops, "splits": {}}
+    for split, rows in output.items():
+        target = directory / f"{split}.jsonl"
+        data = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
+        target.write_text(data, encoding="utf-8")
+        counts = dict(Counter(row["language"] for row in rows))
+        if set(counts) != set(LANGUAGES.values()):
+            raise ValueError(f"{split} missing a language: {counts}")
+        manifest["splits"][split] = {"counts": counts, "sha256": hashlib.sha256(data.encode()).hexdigest()}
+    (directory / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return manifest
+
+
+def load_pinned_parquet():
+    """Read exact revision shards directly, without mutable viewer/cache state."""
+    import io
+    import urllib.request
+    from concurrent.futures import ThreadPoolExecutor
+    import pyarrow.parquet as pq
+
+    def fetch(pair):
+        config, split = pair
+        url = f"https://huggingface.co/datasets/{CORPUS}/resolve/{CORPUS_REV}/{config}/{split}-00000-of-00001.parquet"
+        with urllib.request.urlopen(url, timeout=120) as response:
+            table = pq.read_table(io.BytesIO(response.read()))
+        expected = EXPECTED[config][SPLITS.index(split)]
+        if table.num_rows != expected:
+            raise ValueError(f"Unexpected pinned split size {config}/{split}")
+        return pair, table.to_pylist()
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return dict(pool.map(fetch, [(config, split) for config in LANGUAGES for split in SPLITS]))
+
+
+def fetch_data(directory):
+    print(json.dumps(write_prepared(directory, load_pinned_parquet()), indent=2))
+
+
+def read_prepared(directory, split):
+    manifest = json.loads((directory / "manifest.json").read_text())
+    if manifest["revision"] != CORPUS_REV:
+        raise ValueError("Unexpected corpus revision")
+    contents = (directory / f"{split}.jsonl").read_bytes()
+    if hashlib.sha256(contents).hexdigest() != manifest["splits"][split]["sha256"]:
+        raise ValueError(f"Modified {split} split")
+    return [json.loads(line) for line in contents.decode().splitlines()]
+
+
+def balanced_sample(rows, cap, seed=SEED):
+    rng = random.Random(seed)
+    groups = {lang: [] for lang in LANGUAGES.values()}
+    for row in rows:
+        groups[row["language"]].append(row)
+    n = min(cap, *(len(group) for group in groups.values()))
+    if n <= 0:
+        raise ValueError("All three languages required")
+    out = [row for group in groups.values() for row in rng.sample(group, n)]
+    rng.shuffle(out)
+    return out
+
+
+def input_text(row):
+    return PREFIX[row["language"]] + row["title"] + "\n" + row["text"]
+
+
+def numbers(text):
+    text = unicodedata.normalize("NFKC", text).replace("−", "-")
+    text = re.sub(r"(?<=\d) (?=\d{3}(?:\D|$))", "", text)
+    pats = re.findall(r"(?:(?<![\w])[-+])?\d+(?:[.,]\d+)?(?:\s*(?:%|percent\b|foiz\b|процент(?:а|ов)?\b))?", text, re.I)
+    return {re.sub(r"\s*(?:%|percent|foiz|процент(?:а|ов)?)$", "%", s, flags=re.I).replace(",", ".").lstrip("+") for s in pats}
+
+
+def fact_metrics(row, prediction):
+    source = numbers(row["title"] + " " + row["text"])
+    reference = source & numbers(row["summary"])
+    predicted = numbers(prediction)
+    return {"unsupported_numbers": len(predicted - source), "reference_numbers": len(reference),
+            "retained_reference_numbers": len(reference & predicted), "empty": int(not prediction.strip())}
+
+
+def train(args):
+    import torch
+    from datasets import Dataset
+    from peft import LoraConfig, TaskType, get_peft_model
+    from transformers import (AutoModelForSeq2SeqLM, AutoTokenizer, DataCollatorForSeq2Seq,
+                              Seq2SeqTrainer, Seq2SeqTrainingArguments, set_seed)
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA required for this experiment; no CPU training fallback")
+    set_seed(SEED)
+    tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=MODEL_REV)
+    base = AutoModelForSeq2SeqLM.from_pretrained(MODEL, revision=MODEL_REV, use_safetensors=False, weights_only=True)
+    model = get_peft_model(base, LoraConfig(task_type=TaskType.SEQ_2_SEQ_LM, r=16,
+                           lora_alpha=32, lora_dropout=.05, target_modules=["q", "v"]))
+    model.config.use_cache = False
+    if hasattr(model, "enable_input_require_grads"):
+        model.enable_input_require_grads()
+    model.print_trainable_parameters()
+
+    def tokenize(batch):
+        return tokenizer([input_text(row) for row in batch], truncation=True, max_length=args.source_tokens)
+
+    def make(rows):
+        inputs = tokenize(rows)
+        inputs["labels"] = tokenizer(text_target=[row["summary"] for row in rows],
+                                     truncation=True, max_length=args.target_tokens)["input_ids"]
+        return Dataset.from_dict(inputs)
+
+    training = balanced_sample(read_prepared(args.data, "train"), args.train_per_language)
+    validation = balanced_sample(read_prepared(args.data, "validation"), args.validation_per_language)
+    config = Seq2SeqTrainingArguments(output_dir=str(args.output), seed=SEED, data_seed=SEED,
+        num_train_epochs=args.epochs, learning_rate=2e-4, per_device_train_batch_size=1,
+        per_device_eval_batch_size=1, gradient_accumulation_steps=16, gradient_checkpointing=True,
+        bf16=torch.cuda.is_bf16_supported(), fp16=False, eval_strategy="epoch", save_strategy="epoch",
+        save_total_limit=2, load_best_model_at_end=True, metric_for_best_model="eval_loss",
+        greater_is_better=False, report_to="none", logging_steps=25, predict_with_generate=False,
+        push_to_hub=False)
+    trainer = Seq2SeqTrainer(model=model, args=config, train_dataset=make(training),
+        eval_dataset=make(validation), processing_class=tokenizer,
+        data_collator=DataCollatorForSeq2Seq(tokenizer, model=model))
+    experiment = {"model": MODEL, "model_revision": MODEL_REV, "dataset_revision": CORPUS_REV,
+        "train_count": len(training), "validation_count": len(validation),
+        "source_tokens": args.source_tokens, "target_tokens": args.target_tokens, "epochs": args.epochs,
+        "seed": SEED, "data_manifest": json.loads((args.data / "manifest.json").read_text())}
+    args.output.mkdir(parents=True, exist_ok=True)
+    metadata = args.output / "experiment.json"
+    if args.resume:
+        if not metadata.exists() or json.loads(metadata.read_text()) != experiment:
+            raise ValueError("Resume configuration or corpus manifest changed")
+    elif metadata.exists():
+        raise ValueError("Existing experiment: specify --resume or a new --output directory")
+    metadata.write_text(json.dumps(experiment, indent=2))
+    trainer.train(resume_from_checkpoint=args.resume)
+    trainer.save_model(str(args.output / "adapter"))
+    tokenizer.save_pretrained(args.output / "adapter")
+
+
+def evaluate(args):
+    import torch
+    from peft import PeftModel
+    from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+    from ai.evaluation.metrics import compute_rouge
+    from ai.inference.summarizer import ExtractiveSummarizer, SummarizationParams
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA required for generating checkpoint benchmark")
+    experiment = json.loads((args.output / "experiment.json").read_text())
+    if (experiment["model_revision"] != MODEL_REV or experiment["dataset_revision"] != CORPUS_REV
+            or experiment["data_manifest"] != json.loads((args.data / "manifest.json").read_text())):
+        raise ValueError("Checkpoint provenance mismatch")
+    tokenizer = AutoTokenizer.from_pretrained(args.output / "adapter")
+    base = AutoModelForSeq2SeqLM.from_pretrained(MODEL, revision=MODEL_REV, use_safetensors=False, weights_only=True)
+    model = PeftModel.from_pretrained(base, args.output / "adapter").to("cuda").eval()
+    baseline = ExtractiveSummarizer()
+    rows = balanced_sample(read_prepared(args.data, "test"), args.test_per_language)
+    results = []
+    with torch.inference_mode():
+        for row in rows:
+            full = tokenizer(input_text(row), truncation=False)
+            truncated = len(full["input_ids"]) > experiment["source_tokens"]
+            batch = tokenizer(input_text(row), return_tensors="pt", truncation=True,
+                              max_length=experiment["source_tokens"]).to("cuda")
+            ids = model.generate(**batch, max_new_tokens=experiment["target_tokens"], num_beams=4, do_sample=False)
+            predicted = tokenizer.decode(ids[0], skip_special_tokens=True)
+            extractive = baseline.summarize(row["title"] + " " + row["text"],
+                SummarizationParams(max_length=90, min_length=15)).summary
+            entry = {"id": row["id"], "url": row["url"], "language": row["language"],
+                     "truncated": truncated, "reference": row["summary"], "candidate": predicted,
+                     "extractive": extractive}
+            for name, prediction in (("candidate", predicted), ("extractive", extractive)):
+                entry[name + "_metrics"] = {**fact_metrics(row, prediction), **compute_rouge(prediction, row["summary"])}
+            results.append(entry)
+    report = {"human_review_required": True, "auto_promotion": False, "languages": {}}
+    for lang in LANGUAGES.values():
+        group = [row for row in results if row["language"] == lang]
+        item = {"count": len(group), "source_truncated": sum(r["truncated"] for r in group)}
+        for name in ("candidate", "extractive"):
+            metrics = [r[name + "_metrics"] for r in group]
+            item[name] = {"rouge1": sum(m["rouge1"] for m in metrics) / len(metrics),
+                "unsupported_number_outputs": sum(m["unsupported_numbers"] > 0 for m in metrics),
+                "reference_numbers": sum(m["reference_numbers"] for m in metrics),
+                "retained_reference_numbers": sum(m["retained_reference_numbers"] for m in metrics),
+                "empty_outputs": sum(m["empty"] for m in metrics)}
+        report["languages"][lang] = item
+    (args.output / "heldout_report.json").write_text(json.dumps(report, indent=2))
+    (args.output / "heldout_predictions.jsonl").write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in results))
+    print(json.dumps(report, indent=2))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("stage", choices=["prepare", "train", "evaluate"])
+    parser.add_argument("--data", type=Path, default=Path("data/lr-sum"))
+    parser.add_argument("--output", type=Path, default=Path("artifacts/mt5-base-lrsum"))
+    parser.add_argument("--source-tokens", type=int, default=768)
+    parser.add_argument("--target-tokens", type=int, default=128)
+    parser.add_argument("--train-per-language", type=int, default=9000)
+    parser.add_argument("--validation-per-language", type=int, default=300)
+    parser.add_argument("--test-per-language", type=int, default=300)
+    parser.add_argument("--epochs", type=int, default=2)
+    parser.add_argument("--resume", default=None, help="Explicit Trainer checkpoint directory")
+    args = parser.parse_args()
+    if args.stage == "prepare":
+        fetch_data(args.data)
+    elif args.stage == "train":
+        train(args)
+    else:
+        evaluate(args)
+
+
+if __name__ == "__main__":
+    main()

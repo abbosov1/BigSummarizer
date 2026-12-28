@@ -133,8 +133,23 @@ def parse_pdf_bytes(data: bytes, title: str) -> ParsedDocument:
 
 def parse_docx_bytes(data: bytes, title: str) -> ParsedDocument:
     doc = DocxDocument(BytesIO(data))
-    lines: list[str] = []
-    for para in doc.paragraphs:
+    lines: list[tuple[str, int]] = []
+    from docx.oxml.ns import qn
+    from docx.table import Table, _Cell
+    from docx.text.paragraph import Paragraph
+
+    for block in doc.element.body:
+        if block.tag == qn("w:tbl"):
+            table = Table(block, doc)
+            for row in table.rows:
+                # Use physical Word cells so merged content is not repeated by row.cells.
+                cells = [" ".join(_Cell(tc, table).text.split()) for tc in row._tr.tc_lst]
+                if any(cells):
+                    lines.append(("| " + " | ".join(cells) + " |", sum(len(v.split()) for v in cells)))
+            continue
+        if block.tag != qn("w:p"):
+            continue
+        para = Paragraph(block, doc)
         txt = para.text.strip()
         if not txt:
             continue
@@ -142,18 +157,17 @@ def parse_docx_bytes(data: bytes, title: str) -> ParsedDocument:
         if style_name.startswith("heading"):
             level_digits = "".join(ch for ch in style_name if ch.isdigit())
             level = int(level_digits) if level_digits else 1
-            lines.append(f"{'#' * min(level, 6)} {txt}")
-        else:
-            lines.append(txt)
+            txt = f"{'#' * min(level, 6)} {txt}"
+        lines.append((txt, len(txt.split())))
 
     # Split into virtual pages (~450 words each) so long DOCX has meaningful page refs
     pages: list[ParsedPage] = []
     buf: list[str] = []
     words = 0
     page_num = 1
-    for line in lines:
+    for line, count in lines:
         buf.append(line)
-        words += len(line.split())
+        words += count
         if words >= 450:
             pages.append(ParsedPage(page_number=page_num, text="\n".join(buf)))
             page_num += 1

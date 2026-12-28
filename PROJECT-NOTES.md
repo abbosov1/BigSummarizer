@@ -1,5 +1,9 @@
 # Loyiha yangiliklari
 
+## 2026-12-28 · Mahalliy DOCX jadvallaridagi faktlarni saqlash
+
+Mahalliy API DOCX yuklaganda jadval satrlari paragraf bilan bir tartibda o‘qiladi. Hujjatdagi `Deadline`, `10 January`, `Capacity`, `30 seats`, `Deposit`, `−5%` qiymatlari eski parserda jadvaldan umuman chiqmagan; yangi parser barcha uchta qiymatni saqlaydi. Kataklar `|` bilan ko‘rinish uchun ajratiladi, bo‘sh katak bo‘sh qoladi; birlashtirilgan katakning matni qayta ko‘paytirilmaydi. Oddiy paragraflar, sarlavhalar va virtual sahifalar avvalgidek. `python -m unittest discover -s tests -p test_docx_tables.py` sinovi generatsiya qilingan hujjatlarda ishlaydi. Bu faqat yuqori darajadagi jadvallarning literal matn ajratilishi; ichki/nested jadvallar va qo‘shma kataklar maketini yoki jadval munosabatini semantik tushunishni kafolatlamaydi. Model, veb-demo va baholash natijalari o‘zgarmadi.
+
 ## 2026-12-26 · Dalilda ishora, foiz va inkorni tekshirish
 
 Fikrni tekshirishda manba `Harorat −5 °C` bo‘lsa, `5 °C` uchun raqam farqi chiqadi. Foiz va oddiy son farqlanadi. Tarjimada `5 foiz`, `5 процентов` va `5%` mos keladi. Iqtibosda `ot` va `o‘t` farqlanadi.

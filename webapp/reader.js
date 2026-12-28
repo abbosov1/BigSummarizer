@@ -18,11 +18,35 @@ function office(buf){
  if(blocked)throw Error('Office hujjatining hajmi katta.')
  if(files['word/document.xml']){
   const doc=xml(files['word/document.xml'])
-  return [tags(doc,'p').map(p=>{
+  const para=p=>{
     const style=tags(p,'pStyle')[0]?.getAttribute('w:val')||''
     const kind=/^(title|heading1)$/i.test(style)?'title':/^heading/i.test(style)?'heading':'text'
     return {kind,text:tags(p,'t').map(t=>t.textContent).join('')}
-  })]
+  }
+  const direct=(e,k)=>[...e.children].filter(x=>x.localName===k)
+  const blocks=[]
+  const body=tags(doc,'body')[0]
+  if(!body)return [tags(doc,'p').map(para)]
+  for(const child of body.children){
+    if(child.localName==='p'){blocks.push(para(child));continue}
+    if(child.localName!=='tbl'){blocks.push(...tags(child,'p').map(para));continue}
+    const rows=direct(child,'tr')
+    const cells=rows.map(row=>direct(row,'tc'))
+    const complex=tags(child,'tbl').length||['gridSpan','vMerge','hMerge','gridBefore','gridAfter'].some(k=>tags(child,k).length)||
+      !cells.length||!cells[0].length||cells.some(row=>row.length!==cells[0].length)||tags(child,'tr').length!==rows.length||
+      tags(child,'tc').length!==cells.flat().length||tags(child,'p').length!==cells.flat().reduce((n,cell)=>n+direct(cell,'p').length,0)
+    if(complex){blocks.push(...tags(child,'p').map(para));continue}
+    const values=cells.map(row=>row.map(cell=>direct(cell,'p').map(p=>para(p).text).join(' ').trim()))
+    // Only an explicit, unambiguous Word header may supply column labels.
+    const marker=row=>direct(row,'trPr').flatMap(p=>direct(p,'tblHeader')).some(p=>['','1','true','on'].includes((p.getAttributeNS(p.namespaceURI,'val')||'').toLowerCase()))
+    const titles=values[0],header=rows.length>1&&marker(rows[0])&&!rows.slice(1).some(marker)&&titles.length>1&&
+      titles.every(Boolean)&&new Set(titles.map(t=>t.toLowerCase())).size===titles.length
+    for(const [i,row] of values.entries()){
+      const text=row.map((v,j)=>header&&i&&v?titles[j]+' = '+v:v).join(' · ')
+      if(row.some(Boolean))blocks.push({kind:header&&!i?'heading':'fact',text})
+    }
+  }
+  return [blocks]
  }
  const strings=files['xl/sharedStrings.xml']?tags(xml(files['xl/sharedStrings.xml']),'si').map(x=>x.textContent):[]
  return Object.entries(files).filter(([k])=>k.includes('worksheets/')).sort(([a],[b])=>a.localeCompare(b,'en',{numeric:true})).map(([,f])=>{

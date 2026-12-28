@@ -1,0 +1,164 @@
+"""Actual browser DOCX evidence regression; generated Office files, no model inference."""
+from io import BytesIO
+from pathlib import Path
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import threading
+import zipfile
+
+from docx import Document
+from docx.oxml import OxmlElement
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1] / "webapp"
+ROW = "Event = Workshop · Register by = 10 January · Starts = 15 January"
+HEADER = "Event · Register by · Starts"
+
+
+def save(doc):
+    b = BytesIO()
+    doc.save(b)
+    return b.getvalue()
+
+
+def table_doc(rows, explicit=False):
+    doc = Document()
+    table = doc.add_table(rows=len(rows), cols=len(rows[0]))
+    for i, row in enumerate(rows):
+        for j, value in enumerate(row):
+            table.cell(i, j).text = value
+    if explicit:
+        table.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
+    return doc, table
+
+
+def fixtures():
+    headerless, _ = table_doc([["Deadline", "10 January"], ["Capacity", "30 seats"]])
+    marked, _ = table_doc([["Event", "Register by", "Starts"], ["Workshop", "10 January", "15 January"]], True)
+    paragraph = Document()
+    paragraph.add_heading("Policy", level=1)
+    paragraph.add_paragraph("The reading room is open until 5 pm.")
+    merged, t = table_doc([["Merged header", "", ""], ["Fact A", "Fact B", ""]], True)
+    t.cell(0, 0).merge(t.cell(0, 1))
+    nested, t = table_doc([["Outer", ""], ["A", "B"]])
+    t.cell(0, 1).add_table(rows=1, cols=1).cell(0, 0).text = "Nested fact"
+    omitted, t = table_doc([["Label", "Value"], ["Only cell", ""]], True)
+    row = t.rows[1]._tr
+    row.remove(row.tc_lst[-1])
+    duplicate, _ = table_doc([["Event", "Date", "Date"], ["Workshop", "10 January", "15 January"]], True)
+    false_header, t = table_doc([["Event", "Register by", "Starts"], ["Workshop", "10 January", "15 January"]], True)
+    t.rows[0]._tr.trPr.find("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}tblHeader").set(
+        "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val", "0")
+    workbook = BytesIO()
+    with zipfile.ZipFile(workbook, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("xl/worksheets/sheet1.xml",
+                   '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+                   '<row><c r="A1"><is><t>Event</t></is></c><c r="B1"><is><t>Register by</t></is></c>'
+                   '<c r="C1"><is><t>Starts</t></is></c></row>'
+                   '<row><c r="A2"><is><t>Workshop</t></is></c><c r="B2"><is><t>10 January</t></is></c>'
+                   '<c r="C2"><is><t>15 January</t></is></c></row></sheetData></worksheet>')
+    return {
+        "headerless.docx": save(headerless), "marked.docx": save(marked),
+        "paragraph.docx": save(paragraph), "merged.docx": save(merged),
+        "nested.docx": save(nested), "omitted.docx": save(omitted),
+        "duplicate.docx": save(duplicate), "false-header.docx": save(false_header),
+        "control.xlsx": workbook.getvalue(),
+        "control.csv": b"Event,Register by,Starts\nWorkshop,10 January,15 January",
+    }
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+def exercise(page, base):
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(base) else r.abort())
+    page.goto(base, wait_until="networkidle")
+    page.wait_for_function("() => !!document.querySelector('#filename').textContent && !document.querySelector('#file').disabled")
+    data = fixtures()
+    questions = {
+        "headerless.docx": {
+            "What is the deadline?": ["Deadline · 10 January"],
+            "What is the capacity?": ["Capacity · 30 seats"],
+            "Where is the event located?": [],
+        },
+        "marked.docx": {
+            "When must I register for Workshop?": [ROW],
+            "When does Workshop start?": [ROW],
+            "Where is Workshop located?": [],
+        },
+        "paragraph.docx": {"When is the reading room open?": ["The reading room is open until 5 pm."]},
+    }
+
+    def inspect(name):
+        return page.evaluate("""async ({name,bytes,questions})=>{
+            const {read}=await import('./reader.js'),{indexPages,topEvidence}=await import('./analysis.mjs'),
+              {retrieve}=await import('./study.mjs'),{directReading,contextAnswer}=await import('./reading.mjs');
+            const pages=await read(new File([new Uint8Array(bytes)],name));
+            const index=indexPages(pages), answers={};
+            for(const q of questions){
+                const direct=directReading(index,q,null);
+                const rows=direct?.missing?[]:direct?.rows||contextAnswer(index,topEvidence(retrieve(index,q,null).valid),q);
+                answers[q]=rows.map(r=>r.text);
+            }
+            return {blocks:pages[0].blocks,answers};
+        }""", {"name": name, "bytes": list(data[name]), "questions": list(questions.get(name, {}))})
+
+    results = {name: inspect(name) for name in data}
+    for name, expected in questions.items():
+        assert results[name]["answers"] == expected, (name, results[name])
+    assert results["headerless.docx"]["blocks"] == [
+        {"kind":"fact", "text":"Deadline · 10 January"}, {"kind":"fact", "text":"Capacity · 30 seats"}]
+    labeled = [{"kind":"heading", "text":HEADER}, {"kind":"fact", "text":ROW}]
+    for name in ("marked.docx", "control.csv", "control.xlsx"):
+        assert results[name]["blocks"] == labeled, (name, results[name])
+    assert results["paragraph.docx"]["blocks"] == [
+        {"kind":"title", "text":"Policy"}, {"kind":"text", "text":"The reading room is open until 5 pm."}]
+    # Complex tables must preserve old paragraph extraction and never guess labels.
+    for name, expected in {
+        "merged.docx":["Merged header", "", "", "Fact A", "Fact B", ""],
+        "nested.docx":["Outer", "", "Nested fact", "", "A", "B"],
+        "omitted.docx":["Label", "Value", "Only cell"],
+    }.items():
+        assert results[name]["blocks"] == [{"kind":"text", "text":v} for v in expected], (name,results[name])
+    for name in ("duplicate.docx","false-header.docx"):
+        assert all(r["kind"]=="fact" and " = " not in r["text"] for r in results[name]["blocks"]), results[name]
+    print("Actual Chromium read/index/contextAnswer: exact four labeled facts, two abstentions and unchanged controls", flush=True)
+    # The real application upload and chat path, with optional models never enabled.
+    for name, expected in questions.items():
+        page.locator("#file").set_input_files({"name":name,"mimeType":"application/octet-stream","buffer":data[name]})
+        page.wait_for_function("(name)=>document.querySelector('#filename').textContent===name && !document.querySelector('#go').disabled",arg=name)
+        for q, rows in expected.items():
+            if page.locator("#reset").is_enabled():
+                page.locator("#reset").click()
+            page.locator("#q").fill(q)
+            page.locator("#go").click()
+            page.wait_for_function("()=>document.querySelector('#out article .answer') && !document.querySelector('#go').disabled")
+            box = page.locator("#out article").last.locator(".answer")
+            answer = box.inner_text()
+            if rows:
+                for text in rows:
+                    assert text in answer, (q, answer)
+            else:
+                assert "yetarli dalil topilmadi" in answer.lower() and "10 January" not in answer and "15 January" not in answer, (q, answer)
+            print("Actual Chromium UI DOCX answer:", q, answer.replace("\n", " | "), flush=True)
+    assert not errors, errors
+
+
+if __name__ == "__main__":
+    server = ThreadingHTTPServer(("127.0.0.1", 0), lambda *a, **kw: Handler(*a, directory=str(ROOT), **kw))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
+            try:
+                exercise(browser.new_page(), f"http://127.0.0.1:{server.server_port}/")
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

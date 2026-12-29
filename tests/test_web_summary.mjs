@@ -266,3 +266,76 @@ test('Reader digest preserves contrasting near-duplicate facts and suppresses re
     }
   }
 })
+
+test('Actual index cap excludes only incomplete source blocks, including negation and digits',()=>{
+ const limit=600000
+ const whole='Kutubxona yakshanba kuni ochiq emas.'
+ const prior='Ariza topshirish muddati 10 yanvar.'
+ const cases=[
+  [whole,30,'Kutubxona yakshanba kuni ochiq'],
+  ['Kitobni qaytarish muddati 14 kun.',27,'Kitobni qaytarish muddati qancha?']
+ ]
+ for(const [fact,wanted,q] of cases){
+  const pages=[
+   {title:'Pad.pdf',file:0,page:1,blocks:[{kind:'margin',text:'x'.repeat(limit-wanted-prior.length-2)}]},
+   {title:'Policy.docx',file:1,page:2,blocks:[{kind:'fact',text:prior},{kind:'fact',text:fact}]}
+  ]
+  const db=indexPages(pages,limit)
+  assert.equal(db.clipped,true)
+  assert.equal(find(db,q).length,0)
+  assert.ok(!db.entries.some(r=>r.text.startsWith(fact.slice(0,wanted))))
+  assert.ok(summarize(db).every(r=>r.text!==fact.slice(0,wanted)))
+  const prev=find(db,'Ariza topshirish muddati qachon?')[0].r
+  assert.deepEqual([prev.text,prev.file,prev.page],[prior,1,2])
+  const complete=indexPages(pages,limit+100)
+  assert.equal(complete.clipped,false)
+  const hit=find(complete,q)[0].r
+  assert.equal(hit.text,fact)
+  if(fact===whole)assert.equal(checkClaim(q,hit.text),'polarity')
+ }
+ const exact=indexPages([{title:'Policy.docx',file:1,page:2,blocks:[{kind:'fact',text:whole}]}],whole.length)
+ assert.equal(exact.clipped,false)
+ assert.equal(exact.entries[0].text,whole)
+ assert.equal(checkClaim('Kutubxona yakshanba kuni ochiq',exact.entries[0].text),'polarity')
+ const heading=indexPages([{title:'Policy',page:1,blocks:[{kind:'fact',text:prior},{kind:'heading',text:'Important heading after the boundary'}]}],prior.length+10)
+ assert.equal(heading.clipped,true)
+ assert.equal(heading.entries.length,1)
+ assert.equal(heading.entries[0].text,prior)
+})
+test('Imported text-only cap discards an incomplete final line and preserves exact fit',async()=>{
+ const {read}=await import('../webapp/reader.js')
+ const limit=600000,prior='Ariza topshirish muddati 10 yanvar.',fact='Kutubxona yakshanba kuni ochiq emas.'
+ const raw=prior+'\n'+'x'.repeat(limit-prior.length-30-2)+'\n'+fact
+ const file=text=>({name:'Policy.txt',size:text.length,text:async()=>text})
+ const pages=await read(file(raw))
+ assert.equal(pages[0].truncated,true)
+ assert.ok(!pages[0].text.includes('Kutubxona'))
+ const db=indexPages(pages,limit)
+ assert.equal(db.clipped,true)
+ assert.equal(find(db,'Kutubxona yakshanba kuni ochiq').length,0)
+ assert.equal(find(db,'Ariza topshirish muddati qachon?')[0].r.text,prior)
+ const exact=await read(file('x'.repeat(limit-prior.length-1)+'\n'+prior))
+ assert.equal(exact[0].truncated,false)
+ assert.ok(exact[0].text.endsWith(prior))
+ await assert.rejects(read(file('x'.repeat(limit+1))),/600 000/)
+})
+test('CSV cap trusts only finished rows; quoted multiline and escaped quotes remain valid',()=>{
+ const prefix='Item,Count\nBooks,14\n'
+ assert.equal(csvBlocks(prefix+'Pens,1',true).at(-1).text,'Item = Books · Count = 14')
+ assert.equal(csvBlocks(prefix+'"Pens\nnotes',true).at(-1).text,'Item = Books · Count = 14')
+ assert.equal(csvBlocks(prefix+'"Pens\nnotes",7\n"Cut',true).at(-1).text,'Item = Pens\nnotes · Count = 7')
+ assert.equal(csvBlocks(prefix+'"Pens ""blue""",7\nCut,1',true).at(-1).text,'Item = Pens "blue" · Count = 7')
+ assert.equal(csvBlocks(prefix+'Pens,1').at(-1).text,'Item = Pens · Count = 1')
+ assert.throws(()=>csvBlocks(prefix+'"Pens'),/yopilmagan/)
+})
+
+test('CSV upload reader preserves clipping warning and drops a cut raw row at actual cap',async()=>{
+ const {read}=await import('../webapp/reader.js')
+ const limit=600000,head='Item,Count\nBooks,14\n'
+ const raw=head+'x'.repeat(limit-head.length-2)+',14\n'
+ const file={name:'Counts.csv',size:raw.length,text:async()=>raw}
+ const pages=await read(file)
+ assert.equal(pages[0].truncated,true)
+ assert.equal(pages[0].blocks.at(-1).text,'Item = Books · Count = 14')
+ assert.equal(indexPages(pages,limit).clipped,true)
+})

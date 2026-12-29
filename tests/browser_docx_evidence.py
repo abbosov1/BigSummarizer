@@ -198,9 +198,18 @@ def exercise(page, base):
     assert "14" in ask("What is the Books count?", "#go")
     answer = ask("Pens 1", "#verify")
     assert "yetarli dalil topilmadi" in answer.lower(), answer
+    # The reader's single-TXT cap independently rejects a cut line before indexing.
+    raw = prior + "\n" + ("x" * (600000 - len(prior) - 30 - 2)) + "\n" + fact
+    page.locator("#file").set_input_files({"name":"ReaderCap.txt","mimeType":"text/plain","buffer":raw.encode()})
+    page.wait_for_function("()=>document.querySelector('#filename').textContent==='ReaderCap.txt' && !document.querySelector('#go').disabled")
+    assert "600 000" in page.locator("#info").inner_text()
+    assert "yetarli dalil topilmadi" in ask("Kutubxona yakshanba kuni ochiq", "#verify").lower()
+    assert prior in ask("Ariza qachon topshiriladi?", "#go")
     # An entire clipped block must show an explicit limit rather than silently loading.
     page.locator("#file").set_input_files({"name":"EmptyCap.txt","mimeType":"text/plain","buffer":b"x" * 600001})
-    page.wait_for_function("()=>document.querySelector('#info').textContent.includes('600 000') && !document.querySelector('#file').disabled")
+    page.wait_for_function("()=>document.querySelector('#info').textContent.includes('EmptyCap.txt · 600 000 belgi chegarasida to‘liq matn qatori topilmadi.') && !document.querySelector('#file').disabled")
+    assert page.locator("#filename").inner_text() == "ReaderCap.txt"
+    assert prior in ask("Ariza qachon topshiriladi?", "#go")
     print("Actual Chromium CSV and empty-cap controls: prior row retained, cut row excluded, explicit warning", flush=True)
     assert not errors, errors
 

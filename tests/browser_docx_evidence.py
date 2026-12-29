@@ -144,6 +144,49 @@ def exercise(page, base):
             else:
                 assert "yetarli dalil topilmadi" in answer.lower() and "10 January" not in answer and "15 January" not in answer, (q, answer)
             print("Actual Chromium UI DOCX answer:", q, answer.replace("\n", " | "), flush=True)
+
+    # Actual long pasted text at the unchanged 600,000-unit app index cap.
+    prior = "Ariza 10 yanvar kuni topshiriladi."
+    fact = "Kutubxona yakshanba kuni ochiq emas."
+    pad = "x" * (600000 - len(prior) - 30 - 2)
+    page.locator("#paste").click()
+    page.locator("#text").fill(prior + "\n" + pad + "\n" + fact)
+    page.locator("#use").click()
+    page.wait_for_function("()=>document.querySelector('#filename').textContent==='Kiritilgan matn' && !document.querySelector('#verify').disabled")
+    assert "600 000" in page.locator("#info").inner_text()
+
+    def ask(q, selector):
+        if page.locator("#reset").is_enabled():
+            page.locator("#reset").click()
+        page.locator("#q").fill(q)
+        page.locator(selector).click()
+        page.wait_for_function("()=>document.querySelector('#out article .answer') && !document.querySelector('#go').disabled")
+        return page.locator("#out article").last.locator(".answer").inner_text()
+
+    answer = ask("Kutubxona yakshanba kuni ochiq", "#verify")
+    assert "yetarli dalil topilmadi" in answer.lower(), answer
+    assert prior in ask("Ariza qachon topshiriladi?", "#go")
+    print("Actual Chromium pasted cap: opposite claim abstains, preceding exact fact retained", flush=True)
+
+    # Two real TXT file-picker inputs; cap cuts first digit of the second document's fact.
+    number = "Kitobni qaytarish muddati 14 kun."
+    pad = "x" * (600000 - 27 - 1)
+    page.locator("#file").set_input_files([
+        {"name":"Pad.txt","mimeType":"text/plain","buffer":pad.encode()},
+        {"name":"Policy.txt","mimeType":"text/plain","buffer":number.encode()},
+    ])
+    page.wait_for_function("()=>document.querySelector('#filename').textContent==='2 ta hujjat' && !document.querySelector('#go').disabled")
+    assert "600 000" in page.locator("#info").inner_text()
+    answer = ask("Kitobni qaytarish muddati qancha?", "#go")
+    assert "yetarli dalil topilmadi" in answer.lower(), answer
+    assert "Kitobni qaytarish muddati 1" not in answer
+    # Full source remains answerable and source is not marked as clipped.
+    page.locator("#file").set_input_files({"name":"Policy.txt","mimeType":"text/plain","buffer":number.encode()})
+    page.wait_for_function("()=>document.querySelector('#filename').textContent==='Policy.txt' && !document.querySelector('#go').disabled")
+    assert "600 000" not in page.locator("#info").inner_text()
+    answer = ask("Kitobni qaytarish muddati qancha?", "#go")
+    assert "14 kun" in answer, answer
+    print("Actual Chromium multi-document cap: truncated number abstains; full control returns 14 kun", flush=True)
     assert not errors, errors
 
 

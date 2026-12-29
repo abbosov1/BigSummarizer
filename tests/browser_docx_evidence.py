@@ -145,14 +145,15 @@ def exercise(page, base):
                 assert "yetarli dalil topilmadi" in answer.lower() and "10 January" not in answer and "15 January" not in answer, (q, answer)
             print("Actual Chromium UI DOCX answer:", q, answer.replace("\n", " | "), flush=True)
 
-    # Actual long pasted text at the unchanged 600,000-unit app index cap.
+    # Actual two-document index cap, because paste UI is limited to 180,000.
     prior = "Ariza 10 yanvar kuni topshiriladi."
     fact = "Kutubxona yakshanba kuni ochiq emas."
     pad = "x" * (600000 - len(prior) - 30 - 2)
-    page.locator("#paste").click()
-    page.locator("#text").fill(prior + "\n" + pad + "\n" + fact)
-    page.locator("#use").click()
-    page.wait_for_function("()=>document.querySelector('#filename').textContent==='Kiritilgan matn' && !document.querySelector('#verify').disabled")
+    page.locator("#file").set_input_files([
+        {"name":"Pad.txt","mimeType":"text/plain","buffer":(prior + "\n" + pad).encode()},
+        {"name":"Policy.txt","mimeType":"text/plain","buffer":fact.encode()},
+    ])
+    page.wait_for_function("()=>document.querySelector('#filename').textContent==='2 ta hujjat' && !document.querySelector('#verify').disabled")
     assert "600 000" in page.locator("#info").inner_text()
 
     def ask(q, selector):
@@ -166,7 +167,7 @@ def exercise(page, base):
     answer = ask("Kutubxona yakshanba kuni ochiq", "#verify")
     assert "yetarli dalil topilmadi" in answer.lower(), answer
     assert prior in ask("Ariza qachon topshiriladi?", "#go")
-    print("Actual Chromium pasted cap: opposite claim abstains, preceding exact fact retained", flush=True)
+    print("Actual Chromium multi-document negation cap: opposite claim abstains, preceding exact fact retained", flush=True)
 
     # Two real TXT file-picker inputs; cap cuts first digit of the second document's fact.
     number = "Kitobni qaytarish muddati 14 kun."
@@ -190,7 +191,7 @@ def exercise(page, base):
 
     # A cut CSV row is not accepted as evidence; complete prior row survives.
     csv_head = "Item,Count\\nBooks,14\\n".replace("\\n", "\n")
-    csv_raw = csv_head + 'Pens,"1' + ("x" * 600000)
+    csv_raw = csv_head + 'Pens,"1' + ("x" * 600000) + '"\n'
     page.locator("#file").set_input_files({"name":"Counts.csv","mimeType":"text/csv","buffer":csv_raw.encode()})
     page.wait_for_function("()=>document.querySelector('#filename').textContent==='Counts.csv' && !document.querySelector('#go').disabled")
     assert "600 000" in page.locator("#info").inner_text()
@@ -198,10 +199,8 @@ def exercise(page, base):
     answer = ask("Pens 1", "#verify")
     assert "yetarli dalil topilmadi" in answer.lower(), answer
     # An entire clipped block must show an explicit limit rather than silently loading.
-    page.locator("#paste").click()
-    page.locator("#text").fill("x" * 600001)
-    page.locator("#use").click()
-    page.wait_for_function("()=>document.querySelector('#info').textContent.includes('600 000') && !document.querySelector('#paste').disabled")
+    page.locator("#file").set_input_files({"name":"EmptyCap.txt","mimeType":"text/plain","buffer":b"x" * 600001})
+    page.wait_for_function("()=>document.querySelector('#info').textContent.includes('600 000') && !document.querySelector('#file').disabled")
     print("Actual Chromium CSV and empty-cap controls: prior row retained, cut row excluded, explicit warning", flush=True)
     assert not errors, errors
 

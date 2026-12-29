@@ -85,6 +85,7 @@ def render_markdown(reports: list[EvaluationReport]) -> str:
         "# BigSummarizer — Phase 2 Benchmark Report",
         "",
         f"Generated: `{datetime.now(UTC).isoformat()}`",
+        f"ROUGE protocol: `{reports[0].rouge_protocol}`; Unicode data `{reports[0].rouge_unicode_version}`" if reports else "",
         "",
         "| Model | Samples | ROUGE-1 | ROUGE-2 | ROUGE-L | SemSim | NumPres | CompRatio | RepRate | Avg Latency (s) | Peak RSS (MB) |",
         "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
@@ -119,6 +120,10 @@ def main() -> None:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     params = SummarizationParams(max_length=90, min_length=25, num_beams=2)
     reports: list[EvaluationReport] = []
+    json_path = args.output_dir / "unicode_rouge_v1_benchmark.json"
+    md_path = args.output_dir / "unicode_rouge_v1_benchmark.md"
+    if json_path.exists() or md_path.exists():
+        raise FileExistsError("Preserve existing benchmark artifacts; choose a fresh --output-dir.")
 
     for model_name in args.models:
         if model_name == "extractive-tfidf-v1":
@@ -131,8 +136,6 @@ def main() -> None:
         finally:
             summarizer.unload()
 
-    json_path = args.output_dir / "latest_benchmark.json"
-    md_path = args.output_dir / "latest_benchmark.md"
     json_path.write_text(json.dumps([r.to_dict() for r in reports], indent=2), encoding="utf-8")
     md_path.write_text(render_markdown(reports), encoding="utf-8")
     print(render_markdown(reports))

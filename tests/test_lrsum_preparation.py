@@ -4,6 +4,7 @@ from scripts.train_lrsum_mt5 import (
     LANGUAGES, SPLITS, balanced_sample, fact_metrics, keys, numbers, prepare_rows, stratified_report, checkpoint_options,
 )
 from scripts.lrsum_factuality import probes, review_template
+from ai.rouge import ROUGE_PROTOCOL, ROUGE_UNICODE_VERSION
 
 def row(name, text=None):
     return {"id": name, "url": "https://example.org/" + name, "title": "Article " + name,
@@ -72,7 +73,9 @@ class EvaluationGate(unittest.TestCase):
 
     def test_stratification_has_exact_counts_and_empty_means(self):
         def entry(lang, truncated, rouge, bad=False):
-            metrics = {"rouge1": rouge, "unsupported_numbers": int(bad),
+            metrics = {"rouge1": rouge, "rouge2": rouge, "rougeL": rouge,
+                       "rouge_protocol": ROUGE_PROTOCOL, "rouge_unicode_version": ROUGE_UNICODE_VERSION,
+                       "unsupported_numbers": int(bad),
                        "reference_numbers": 2, "retained_reference_numbers": 1,
                        "empty": 0}
             return {"language": lang, "truncated": truncated,
@@ -188,6 +191,52 @@ class NotebookPilotGate(unittest.TestCase):
         self.assertFalse(ns["valid_checkpoint"](partial))
         self.assertIs(ns["latest_checkpoint"](folder), newer)
 
+
+
+class UnicodeRougeProtocol(unittest.TestCase):
+    def test_cyrillic_and_opposite_roles(self):
+        from ai.rouge import compute_rouge
+        text = "Библиотека открыта по воскресеньям."
+        self.assertEqual(compute_rouge(text, text), dict(rouge1=1., rouge2=1., rougeL=1.))
+        scores = compute_rouge("Регистрация начинается 14 января 2027 года.",
+                               "Регистрация заканчивается 14 января 2027 года.")
+        self.assertAlmostEqual(scores["rouge1"], 5/6)
+        self.assertAlmostEqual(scores["rouge2"], 3/5)
+        self.assertAlmostEqual(scores["rougeL"], 5/6)
+
+    def test_repeat_order_and_empty(self):
+        from ai.rouge import compute_rouge
+        self.assertEqual(compute_rouge("A A A B", "A B B B"), dict(rouge1=.5, rouge2=1/3, rougeL=.5))
+        self.assertEqual(compute_rouge("a b c", "c b a"), dict(rouge1=1., rouge2=0., rougeL=1/3))
+        self.assertEqual(compute_rouge("", "a b"), dict(rouge1=0., rouge2=0., rougeL=0.))
+
+    def test_uzbek_scripts_apostrophes_and_ascii(self):
+        from ai.rouge import compute_rouge, rouge_tokens
+        self.assertEqual(rouge_tokens("O‘zbekiston gʻalaba qoʼl o`t"),
+                         ["o'zbekiston", "g'alaba", "qo'l", "o't"])
+        self.assertEqual(rouge_tokens("ot o‘t 'ot' o t"), ["ot", "o't", "ot", "o", "t"])
+        self.assertEqual(rouge_tokens("Café Cafe\u0301"), ["café", "café"])
+        for text in ("Ўзбекистонда китоблар кўп.", "O‘zbekiston g‘alabaga erishdi."):
+            self.assertEqual(compute_rouge(text, text), dict(rouge1=1., rouge2=1., rougeL=1.))
+        # Plain ASCII parity with rouge-score 0.1.2, no stemmer.
+        self.assertEqual(compute_rouge("red red blue", "red blue blue"),
+                         dict(rouge1=2/3, rouge2=.5, rougeL=2/3))
+
+    def test_dependency_independent_and_report_protocol(self):
+        import sys
+        from unittest.mock import patch
+        from ai.rouge import compute_rouge, ROUGE_PROTOCOL, ROUGE_UNICODE_VERSION
+        args = ("Книга новая.", "Книга новая.")
+        before = compute_rouge(*args)
+        with patch.dict(sys.modules, {"rouge_score": None}):
+            self.assertEqual(compute_rouge(*args), before)
+        report = stratified_report([])
+        self.assertEqual(report["rouge_protocol"], ROUGE_PROTOCOL)
+        self.assertEqual(report["rouge_unicode_version"], ROUGE_UNICODE_VERSION)
+        self.assertTrue(report["human_review_required"])
+        self.assertFalse(report["auto_promotion"])
+        with self.assertRaises(ValueError):
+            stratified_report([{"candidate_metrics": {}, "extractive_metrics": {}}])
 
 if __name__ == "__main__":
     unittest.main()

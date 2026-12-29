@@ -11,6 +11,8 @@ from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from ai.rouge import ROUGE_PROTOCOL, ROUGE_UNICODE_VERSION, compute_rouge
+
 CORPUS = "bltlab/lr-sum"
 CORPUS_REV = "deb2e73ce53e42ceda31297a991afa138ee665a8"
 MODEL = "google/mt5-base"
@@ -224,7 +226,8 @@ def aggregate_metrics(group):
     for name in ("candidate", "extractive"):
         metrics = [r[name + "_metrics"] for r in group]
         summary[name] = {
-            "rouge1": (sum(m["rouge1"] for m in metrics) / len(metrics)) if metrics else None,
+            **{key: (sum(m[key] for m in metrics) / len(metrics)) if metrics else None
+               for key in ("rouge1", "rouge2", "rougeL")},
             "unsupported_number_outputs": sum(m["unsupported_numbers"] > 0 for m in metrics),
             "reference_numbers": sum(m["reference_numbers"] for m in metrics),
             "retained_reference_numbers": sum(m["retained_reference_numbers"] for m in metrics),
@@ -234,7 +237,14 @@ def aggregate_metrics(group):
 
 
 def stratified_report(results):
-    report = {"human_review_required": True, "auto_promotion": False,
+    for row in results:
+        for arm in ("candidate", "extractive"):
+            metrics = row[arm + "_metrics"]
+            if (metrics.get("rouge_protocol") != ROUGE_PROTOCOL
+                    or metrics.get("rouge_unicode_version") != ROUGE_UNICODE_VERSION):
+                raise ValueError("Missing or mixed ROUGE protocol; recompute both arms from predictions")
+    report = {"rouge_protocol": ROUGE_PROTOCOL, "rouge_unicode_version": ROUGE_UNICODE_VERSION,
+              "human_review_required": True, "auto_promotion": False,
               "promotion_status": "blocked_pending_manual_review",
               "metric_warning": "Number-set matches and ROUGE do not establish role or factual correctness.",
               "comparison_warning": "Candidate sees token-limited context; extractive baseline sees full document.",
@@ -256,10 +266,12 @@ def evaluate(args):
     from peft import PeftModel
     from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
     from scripts.lrsum_factuality import probes, review_template
-    from ai.evaluation.metrics import compute_rouge
     from ai.inference.summarizer import ExtractiveSummarizer, SummarizationParams
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA required for generating checkpoint benchmark")
+    for name in ("manual_factuality_review.json", "heldout_report.json", "heldout_predictions.jsonl"):
+        if (args.output / name).exists():
+            raise FileExistsError(f"Preserve existing evaluation artifacts; use a fresh experiment output: {name}")
     experiment = json.loads((args.output / "experiment.json").read_text())
     if (experiment["model_revision"] != MODEL_REV or experiment["dataset_revision"] != CORPUS_REV
             or experiment["data_manifest"] != json.loads((args.data / "manifest.json").read_text())):
@@ -291,10 +303,13 @@ def evaluate(args):
             predicted, extractive, truncated, input_tokens, visible_context = generate(row)
             entry = {"id": row["id"], "url": row["url"], "language": row["language"],
                      "truncated": truncated, "input_tokens": input_tokens, "reference": row["summary"],
+                     "rouge_protocol": ROUGE_PROTOCOL, "rouge_unicode_version": ROUGE_UNICODE_VERSION,
                      "full_source": row["title"] + "\n" + row["text"], "candidate_visible_context": visible_context,
                      "candidate": predicted, "extractive": extractive}
             for name, prediction in (("candidate", predicted), ("extractive", extractive)):
-                entry[name + "_metrics"] = {**fact_metrics(row, prediction), **compute_rouge(prediction, row["summary"])}
+                entry[name + "_metrics"] = {**fact_metrics(row, prediction), **compute_rouge(prediction, row["summary"]),
+                                            "rouge_protocol": ROUGE_PROTOCOL,
+                                            "rouge_unicode_version": ROUGE_UNICODE_VERSION}
             results.append(entry)
         for row in probes():
             predicted, extractive, truncated, _, visible_context = generate(row)

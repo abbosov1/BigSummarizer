@@ -11,6 +11,7 @@ import psutil
 
 from ai.embeddings.embedder import BaseEmbedder, HashEmbedder
 from ai.inference.summarizer import BaseSummarizer, SummarizationParams
+from ai.rouge import ROUGE_PROTOCOL, ROUGE_UNICODE_VERSION, compute_rouge as compute_rouge
 
 _NUMBER_RE = re.compile(r"\b\d+(?:[.,]\d+)?%?\b")
 _WORD_RE = re.compile(r"\w+", re.UNICODE)
@@ -37,34 +38,11 @@ class EvaluationReport:
     repetition_rate: float
     avg_latency_seconds: float
     peak_rss_mb: float
+    rouge_protocol: str = ROUGE_PROTOCOL
+    rouge_unicode_version: str = ROUGE_UNICODE_VERSION
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
-
-
-def compute_rouge(prediction: str, reference: str) -> dict[str, float]:
-    """Compute ROUGE-1, ROUGE-2, and ROUGE-L F1 scores."""
-    try:
-        from rouge_score import rouge_scorer
-
-        scorer = rouge_scorer.RougeScorer(["rouge1", "rouge2", "rougeL"], use_stemmer=False)
-        scores = scorer.score(reference, prediction)
-        return {
-            "rouge1": scores["rouge1"].fmeasure,
-            "rouge2": scores["rouge2"].fmeasure,
-            "rougeL": scores["rougeL"].fmeasure,
-        }
-    except ImportError:
-        # Pure-Python token overlap fallback if rouge-score is not installed
-        pred_tokens = _WORD_RE.findall(prediction.lower())
-        ref_tokens = _WORD_RE.findall(reference.lower())
-        if not pred_tokens or not ref_tokens:
-            return {"rouge1": 0.0, "rouge2": 0.0, "rougeL": 0.0}
-        overlap = len(set(pred_tokens) & set(ref_tokens))
-        prec = overlap / len(set(pred_tokens))
-        rec = overlap / len(set(ref_tokens))
-        f1 = (2 * prec * rec / (prec + rec)) if (prec + rec) else 0.0
-        return {"rouge1": f1, "rouge2": f1 * 0.5, "rougeL": f1}
 
 
 def compute_compression_ratio(source: str, summary: str) -> float:

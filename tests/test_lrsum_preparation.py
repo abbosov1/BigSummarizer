@@ -113,13 +113,15 @@ class EvaluationGate(unittest.TestCase):
 
 
 class NotebookPilotGate(unittest.TestCase):
+    notebook_path = "notebooks/mt5_gpu_pilot.ipynb"
+
     @classmethod
     def setUpClass(cls):
         import ast
         import json
         from pathlib import Path
         notebook = json.loads((Path(__file__).resolve().parents[1] /
-                               "notebooks/mt5_gpu_pilot.ipynb").read_text())
+                               cls.notebook_path).read_text())
         cls.namespace = {}
         for cell in notebook["cells"]:
             if cell["cell_type"] != "code":
@@ -192,6 +194,39 @@ class NotebookPilotGate(unittest.TestCase):
         self.assertIs(ns["latest_checkpoint"](folder), newer)
 
 
+
+
+class UnicodeNotebookPilotGate(NotebookPilotGate):
+    notebook_path = "notebooks/mt5_gpu_pilot_unicode_rouge_v1.ipynb"
+
+    def test_distinct_namespace_and_pinned_evaluator(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        ns = self.namespace
+        self.assertEqual(ns["REVISION"], "082b1983125c13eccaddbfc91fd8fcfac8cde42a")
+        self.assertEqual(ns["PARAMETERS"]["rouge_protocol"], "unicode-rouge-v1")
+        self.assertEqual(ns["MIN_GPU_FREE_GIB"], 14)
+        self.assertEqual(ns["MIN_DISK_GIB"], 20)
+        with TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            job = ns["versioned_job"](root)
+            self.assertEqual(job, root / "bigsummarizer-unicode-rouge-v1" / ns["RUN_ID"])
+            self.assertFalse(job.exists())
+
+    def test_evaluation_protocol_is_required_for_both_arms(self):
+        import json
+        from types import SimpleNamespace
+        ns = self.namespace
+        proto = {"rouge_protocol": "unicode-rouge-v1", "rouge_unicode_version": "15.0.0"}
+        row = {**proto, "candidate_metrics": dict(proto), "extractive_metrics": dict(proto)}
+        report = SimpleNamespace(read_text=lambda: json.dumps(proto))
+        predictions = SimpleNamespace(read_text=lambda: "\n".join([json.dumps(row)] * 60))
+        self.assertEqual(ns["validate_evaluation_protocol"](report, predictions), proto)
+        row["extractive_metrics"]["rouge_protocol"] = "legacy"
+        with self.assertRaisesRegex(RuntimeError, "Mixed evaluation protocol"):
+            ns["validate_evaluation_protocol"](report, predictions)
+        with self.assertRaisesRegex(RuntimeError, "Missing or incompatible"):
+            ns["validate_evaluation_protocol"](SimpleNamespace(read_text=lambda: "{}"), predictions)
 
 class UnicodeRougeProtocol(unittest.TestCase):
     def test_cyrillic_and_opposite_roles(self):

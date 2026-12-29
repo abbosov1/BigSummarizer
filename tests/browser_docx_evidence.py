@@ -187,6 +187,22 @@ def exercise(page, base):
     answer = ask("Kitobni qaytarish muddati qancha?", "#go")
     assert "14 kun" in answer, answer
     print("Actual Chromium multi-document cap: truncated number abstains; full control returns 14 kun", flush=True)
+
+    # A cut CSV row is not accepted as evidence; complete prior row survives.
+    csv_head = "Item,Count\\nBooks,14\\n".replace("\\n", "\n")
+    csv_raw = csv_head + 'Pens,"1' + ("x" * 600000)
+    page.locator("#file").set_input_files({"name":"Counts.csv","mimeType":"text/csv","buffer":csv_raw.encode()})
+    page.wait_for_function("()=>document.querySelector('#filename').textContent==='Counts.csv' && !document.querySelector('#go').disabled")
+    assert "600 000" in page.locator("#info").inner_text()
+    assert "14" in ask("What is the Books count?", "#go")
+    answer = ask("Pens 1", "#verify")
+    assert "yetarli dalil topilmadi" in answer.lower(), answer
+    # An entire clipped block must show an explicit limit rather than silently loading.
+    page.locator("#paste").click()
+    page.locator("#text").fill("x" * 600001)
+    page.locator("#use").click()
+    page.wait_for_function("()=>document.querySelector('#info').textContent.includes('600 000') && !document.querySelector('#paste').disabled")
+    print("Actual Chromium CSV and empty-cap controls: prior row retained, cut row excluded, explicit warning", flush=True)
     assert not errors, errors
 
 

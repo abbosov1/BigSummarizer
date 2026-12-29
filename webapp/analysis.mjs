@@ -80,9 +80,10 @@ export function indexPages(pages,capacity=180000){
     let lead=true
     for(const block of rawBlocks(page)){
       if(left<=0){clipped=true;break}
-      let text=block.text.trim().replace(/\u00ad/g,'')
+      const text=block.text.trim().replace(/\u00ad/g,'')
       if(!text)continue
-      if(text.length>left){text=text.slice(0,left);clipped=true}
+      // Never expose a partial block as a quote, fact, heading or search result.
+      if(text.length>left){left=0;clipped=true;break}
       left-=text.length+1
       // A linked row heading in an exported report often precedes several table cells.
       const tableLabel=text.match(/^([\p{L}][\p{L}\d ’‘\-]{2,54})\s*↗(?:\s+[a-f0-9]{7,12}\s*↗)?$/iu)

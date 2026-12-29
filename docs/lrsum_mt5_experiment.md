@@ -49,6 +49,14 @@ Legacy default rouge-score 0.1.2 with stemming disabled strips non-ASCII words: 
 
 Unicode ROUGE remains lexical, can reward factual errors, and does not validate roles, signs, units or negation. Preserve the separate manual review, source-visibility strata, extractive fallback and blocked promotion status. These authored CPU regression tests are not a model benchmark or evidence of a trained checkpoint.
 
-### Current versioned GPU pilot (recommended for new runs)
+### Current versioned GPU pilot (prepared; compatibility on hold)
+
+**Compatibility hold (checked 2026-12-29): do not start this pilot or pay for resources on the assumption that free Colab works.**
+
+- [Google's documented selectable past Colab runtimes](https://research.google.com/colaboratory/runtime-version-faq.html) list PyTorch 2.9.0 (2026.01), 2.10.0 (2026.04), and 2.11.0 (2026.07/10). All are outside this notebook's existing preflight guard, `>=2.6,<2.9`, so those versions fail preflight. The actual default runtime and GPU allocation have not been inspected; no compatible free Colab runtime is verified.
+- [Google's standard free account storage](https://support.google.com/googleone/answer/9312312?hl=en) is up to 15 GB total across Drive, Gmail and Photos (about 14 GiB), below this recipe's 20 GiB **free persistent output** requirement. User-specific account quota/free space has not been verified. Temporary runtime storage is not durable across disconnects. Do not buy storage, change the runtime stack, lower the guard, or assume a mounted Drive satisfies it.
+- Before changing compatibility or storage requirements, an authorized compatible environment must demonstrate a tiny real training/evaluation/checkpoint/resume run using the pinned dependency stack and CUDA, then measure actual model/cache scratch peak, persistent checkpoint/output peak, and restoration across disconnects. A design separating temporary model cache from durable checkpoints needs its own tested implementation and measured capacity; it is not provided here.
+
+The compatibility limits also apply to the historical notebook. The preflight and training/evaluation code are unchanged.
 
 [Open Unicode ROUGE v1 GPU pilot in Colab](https://colab.research.google.com/github/abbosov1/BigSummarizer/blob/main/notebooks/mt5_gpu_pilot_unicode_rouge_v1.ipynb). This separate notebook pins the exact reviewed evaluator revision `082b1983125c13eccaddbfc91fd8fcfac8cde42a`, uses the same 100 examples/language training, 20/language validation and held-out generation, six authored factual-role probes, 14 GiB CUDA and 20 GiB scratch/output gates, and never mounts cloud storage or buys compute. It records the protocol in the bounded pilot markers and validates all 60 prediction rows, both arms, and the report before accepting completed evaluation artifacts. It reuses only its own private `bigsummarizer-unicode-rouge-v1/RUN_ID` namespace; old pilot directories and scores are preserved. The historical notebook above remains unchanged. Both notebooks require genuine compatible authorized GPU time; compilation and offline tests do not establish actual training or model quality.

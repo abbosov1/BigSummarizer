@@ -69,9 +69,17 @@ export async function read(f,lang=null,progress=()=>{},signal){
  let left=maxChars
  const push=(v,page=1,blocks=null)=>{
   if(!left&&out.length){out.at(-1).truncated=true;return}
-  const text=v.slice(0,left)
+  const budget=left,clipped=v.length>budget
+  let text=v.slice(0,budget)
   left-=text.length
-  if(text.trim())out.push({title:f.name,page,text,blocks,truncated:text.length<v.length})
+  // Text-only imports have no intact block array to recover a clipped line.
+  if(clipped&&!blocks&&v[budget]!=='\n'&&v.slice(budget,budget+2)!=='\r\n'&&!text.endsWith('\n')){
+   const last=text.lastIndexOf('\n')
+   text=text.slice(0,last+1)
+  }
+  if(text.trim()||(clipped&&blocks?.length))out.push({title:f.name,page,text,blocks,truncated:clipped})
+  else if(clipped&&out.length)out.at(-1).truncated=true
+  else if(clipped)throw Error(f.name+' · 600 000 belgi chegarasida to‘liq matn qatori topilmadi.')
  }
  const scan=async canvas=>{
   if(!lang)return ''
@@ -114,7 +122,8 @@ export async function read(f,lang=null,progress=()=>{},signal){
  }else if(['docx','xlsx'].includes(ext)){
   office(new Uint8Array(await f.arrayBuffer())).forEach((blocks,i)=>push(blocks.map(b=>b.text).join('\n'),i+1,blocks))
  }else if(ext==='csv'){
-  const raw=await f.text(),blocks=csvBlocks(raw.slice(0,maxChars))
+  const raw=await f.text(),blocks=csvBlocks(raw.slice(0,maxChars),raw.length>maxChars)
+  if(!blocks.some(b=>b.text.trim())&&raw.length>maxChars)throw Error(f.name+' · 600 000 belgi chegarasida to‘liq CSV qatori topilmadi.')
   push(blocks.map(b=>b.text).join('\n'),1,blocks)
   if(out.length&&raw.length>maxChars)out.at(-1).truncated=true
  }else if(['txt','md'].includes(ext))push(await f.text())

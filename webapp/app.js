@@ -305,7 +305,7 @@ async function load(kind,incoming=[]){
     }
     job.signal.throwIfAborted()
     const result=indexPages(pages,maxChars)
-    if(!result.entries.length)throw Error(warnings.join(' ')||'Matn topilmadi.')
+    if(!result.entries.length)throw Error([...warnings,...(result.clipped?['600 000 belgi chegarasida to‘liq matn bo‘lagi topilmadi.']:[])].join(' ')||'Matn topilmadi.')
     releaseRank()
     db=result
     files=incoming

@@ -22,12 +22,13 @@ export function tableBlocks(rows){
   }
   return blocks
 }
-export function csvBlocks(text){
+export function csvBlocks(text,clipped=false){
   const first=(text.split(/\r?\n/,1)[0]||'').replace(/"[^"]*"/g,'')
   const delimiter=[',',';','\t'].sort((a,b)=>first.split(b).length-first.split(a).length)[0]
   const rows=[]
   let row=[],cell='',quoted=false
-  for(let i=0;i<=text.length;i++){
+  // At a raw input cap, only actual unquoted newline-terminated rows are trusted.
+  for(let i=0;i<text.length+Number(!clipped);i++){
     const ch=i===text.length?'\n':text[i]
     if(ch==='"'){
       if(quoted&&text[i+1]==='"'){cell+='"';i++}
@@ -41,6 +42,6 @@ export function csvBlocks(text){
       }
     }else cell+=ch
   }
-  if(quoted)throw Error('CSV ichida qo‘shtirnoq yopilmagan.')
+  if(quoted&&!clipped)throw Error('CSV ichida qo‘shtirnoq yopilmagan.')
   return tableBlocks(rows)
 }

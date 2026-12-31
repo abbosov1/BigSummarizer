@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {checkClaim,indexPages,languageOf,outlineDigest,rank,splitText,summarize,supported,topEvidence} from '../webapp/analysis.mjs'
+import {checkClaim,claimEvidence,indexPages,languageOf,outlineDigest,rank,splitText,summarize,supported,topEvidence} from '../webapp/analysis.mjs'
 import {faithfulDraft,faithfulTranslation,groundedReturn} from '../webapp/models.mjs'
 import {pdfBlocks} from '../webapp/pdf-layout.mjs'
 import {csvBlocks,tableBlocks} from '../webapp/tables.mjs'
@@ -338,4 +338,97 @@ test('CSV upload reader preserves clipping warning and drops a cut raw row at ac
  assert.equal(pages[0].truncated,true)
  assert.equal(pages[0].blocks.at(-1).text,'Item = Books · Count = 14')
  assert.equal(indexPages(pages,limit).clipped,true)
+})
+
+// Exact source text matching is not semantic entailment; preserve context and citations.
+const claimScopeCases=[
+  [
+    "Registration closes on 14 February.",
+    "Draft date under review: registration closes on 14 February.",
+    "fragment"
+  ],
+  [
+    "The fee is 200 USD.",
+    "Only if the waiver expires, the fee is 200 USD.",
+    "fragment"
+  ],
+  [
+    "To‘lov 200 dollar.",
+    "Imtiyoz muddati tugasa, to‘lov 200 dollar.",
+    "fragment"
+  ],
+  [
+    "Заявки принимаются до 14 февраля.",
+    "Предварительный вариант: заявки принимаются до 14 февраля.",
+    "fragment"
+  ],
+  [
+    "Registration closes on 14 February.",
+    "Registration closes on 14 February for returning applicants only.",
+    "fragment"
+  ],
+  [
+    "Registration closes on 14 February.",
+    "Registration closes on 14 February?",
+    "question"
+  ],
+  [
+    "Registration closes on 14 February.",
+    "Registration closes on 14 February.",
+    "quote"
+  ],
+  [
+    "Registration closes on 14 February.",
+    "Registration closes on 19 February.",
+    "number"
+  ],
+  [
+    "Registration closes on 14 February.",
+    "It is not true that registration closes on 14 February.",
+    "polarity"
+  ],
+  [
+    "Registration closes on 14 February.",
+    "“Registration closes on 14 February?”",
+    "question"
+  ],
+  [
+    "To‘lov 200 dollar.",
+    "To'lov 200 dollar!",
+    "quote"
+  ]
+]
+test('Claim scope distinguishes five fragments, source questions and whole text from differences',()=>{
+  for(const [q,text,expected] of claimScopeCases){
+    const db=indexPages([page(text,2,'Fictional policy')]),hits=rank(db,q)
+    const [result]=claimEvidence(q,hits,hits.filter(h=>supported(h,q)))
+    assert.equal(result?.kind,expected,q+' / '+text)
+    assert.equal(result.r.text,text)
+    assert.equal(result.r.page,2)
+  }
+  assert.equal(checkClaim('Registration closes on 14 February.', 'Registration closes on 14 February.',{heading:true}),'fragment')
+  assert.equal(checkClaim('Registration closes on 14 February.', 'Registration closes on 14 February.',{claimFragment:true}),'fragment')
+  assert.equal(checkClaim('The fee is 200 USD.', 'Only if no waiver remains, the fee is 200 USD.'),'polarity')
+  assert.equal(checkClaim('4 kun','14 kun.'),'number')
+})
+test('Whole row wins over qualified matches; relevant differences retain their own citations',()=>{
+  const q=claimScopeCases[0][0]
+  const db=indexPages([{title:'Draft',page:2,blocks:[{kind:'fact',text:claimScopeCases[0][1]}]},page(claimScopeCases[6][1],3,'Full'),page(claimScopeCases[7][1],4,'Different number'),page(claimScopeCases[8][1],5,'Different polarity')])
+  const hits=rank(db,q),valid=hits.filter(h=>supported(h,q))
+  assert.equal(hits[0].r.title,'Draft')
+  assert.ok(hits[0].score>hits.find(h=>h.r.title==='Full').score)
+  const out=claimEvidence(q,hits,valid)
+  assert.deepEqual(out.map(x=>[x.kind,x.r.title,x.r.page]),[['quote','Full',3],['polarity','Different polarity',5],['number','Different number',4]])
+  const absent=indexPages([page('The sun is bright.')]),other=rank(absent,q)
+  assert.deepEqual(claimEvidence(q,other,other.filter(h=>supported(h,q))),[])
+})
+
+test('Only forced long-sentence split parts are fragments; neighboring complete sentence stays whole',()=>{
+  const q='Registration closes on 14 February.'
+  const text='Unrelated material. '+'word '.repeat(145)+'ends. '+q
+  const db=indexPages([page(text,2,'Long block')])
+  assert.deepEqual(db.entries.map(r=>r.claimFragment),[false,true,true,false])
+  assert.deepEqual(db.entries.map(r=>r.text),splitText(text))
+  assert.equal(checkClaim(db.entries[1].text,db.entries[1].text,db.entries[1]),'fragment')
+  assert.equal(checkClaim(q,db.entries[3].text,db.entries[3]),'quote')
 })

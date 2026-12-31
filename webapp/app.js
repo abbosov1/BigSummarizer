@@ -1,6 +1,6 @@
 import {read} from './reader.js'
 import {directReading,guide,contextAnswer,figure} from './reading.mjs'
-import {indexPages,modes,checkClaim,languageOf,topEvidence,outlineDigest,searchForm,namedSubject,supportsSubject} from './analysis.mjs'
+import {indexPages,modes,claimEvidence,languageOf,topEvidence,outlineDigest,searchForm,namedSubject,supportsSubject} from './analysis.mjs'
 import {languages,buildDigest,translateOne,semanticRank,semanticCandidates,releaseRank} from './models.mjs'
 import {comparison,digestRows,quantityAnswer,withCondition,keyFacts,suggestions,scope,pageIntent,readingIntent,retrieve,explain,denseSearch,classify,roles} from './study.mjs'
 import {preview,currentPage} from './viewer.mjs'
@@ -343,7 +343,9 @@ function model(generate){
 }
 
 const verdicts={
-  quote:'Bu jumla hujjatda uchraydi.',
+  quote:'Bu matn manbada alohida satr sifatida uchraydi; bu fikrning haqiqatini tasdiqlamaydi.',
+  fragment:'Bu fikr manbadagi parcha ichida yoki sarlavhada uchraydi; to‘liq fikr tasdiqlanmaydi.',
+  question:'Manba buni savol shaklida keltiradi; bu tasdiq emas.',
   number:'Raqam eng yaqin parchaga mos kelmadi. Dalilni solishtiring.',
   polarity:'Inkor shaklida farq bor. Ma’noni solishtiring.',
   inspect:'Bog‘liq parcha topildi. Fikrni tasdiqlash uchun dalil yetarli emas.'
@@ -451,10 +453,9 @@ async function ask(verify=false,focusFile=''){
     }
     const {hits,valid,follow}=retrieve(view,q,prior)
     if(verify){
-      const exact=hits.find(h=>checkClaim(q,h.r.text)==='quote')
-      const best=exact||valid[0]
-      if(!best){answer(item,'Tekshiruv',[],[],absent);return}
-      answer(item,'Fikrni tekshirish',[],[{text:best.r.text,refs:[best.r]}],verdicts[checkClaim(q,best.r.text)])
+      const evidence=claimEvidence(q,hits,valid)
+      if(!evidence.length){answer(item,'Tekshiruv',[],[],absent);return}
+      answer(item,'Fikrni tekshirish',[],evidence.map(({r,kind},i)=>({text:r.text,refs:[r],heading:i?verdicts[kind]:''})),verdicts[evidence[0].kind])
       return
     }
     const subject=namedSubject(q)

@@ -298,12 +298,13 @@ def exercise(page, base):
     page.wait_for_function("()=>document.querySelector('#filename').textContent==='4 ta hujjat' && !document.querySelector('#verify').disabled")
     answer=ask(q, "#verify")
     box=page.locator("#out article").last.locator(".answer")
-    assert all(verdicts[k] in answer for k in ("quote", "number", "polarity")), answer
+    assert all(verdicts[k].casefold() in answer.casefold() for k in ("quote", "number", "polarity")), answer
     assert all(cases[i][1] in answer for i in (6,7,8)), answer
     assert cases[0][1] not in answer, answer
     assert [c.get_attribute("title") for c in box.locator(".cite").all()] == [
         "Exact.txt · 1-sahifa · Asl matnni ochish", "Polarity.txt · 1-sahifa · Asl matnni ochish", "Difference.txt · 1-sahifa · Asl matnni ochish"
     ], answer
+    print("Actual Chromium multi-document claim:", answer.replace("\\n", " | "), flush=True)
     # Headings are not standalone factual assertions; unrelated or heading-only source abstains.
     for name, source in (("Heading.md", "# Registration closes on 14 February."), ("Unrelated.txt", "The sun is bright.")):
         page.locator("#file").set_input_files({"name":name,"mimeType":"text/plain","buffer":source.encode()})

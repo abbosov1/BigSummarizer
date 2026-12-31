@@ -413,11 +413,22 @@ test('Claim scope distinguishes five fragments, source questions and whole text 
 })
 test('Whole row wins over qualified matches; relevant differences retain their own citations',()=>{
   const q=claimScopeCases[0][0]
-  const db=indexPages([page(claimScopeCases[0][1],2,'Draft'),page(claimScopeCases[6][1],3,'Full'),page(claimScopeCases[7][1],4,'Different number'),page(claimScopeCases[8][1],5,'Different polarity')])
+  const db=indexPages([{title:'Draft',page:2,blocks:[{kind:'fact',text:claimScopeCases[0][1]}]},page(claimScopeCases[6][1],3,'Full'),page(claimScopeCases[7][1],4,'Different number'),page(claimScopeCases[8][1],5,'Different polarity')])
   const hits=rank(db,q),valid=hits.filter(h=>supported(h,q))
   assert.equal(hits[0].r.title,'Draft')
+  assert.ok(hits[0].score>hits.find(h=>h.r.title==='Full').score)
   const out=claimEvidence(q,hits,valid)
   assert.deepEqual(out.map(x=>[x.kind,x.r.title,x.r.page]),[['quote','Full',3],['polarity','Different polarity',5],['number','Different number',4]])
   const absent=indexPages([page('The sun is bright.')]),other=rank(absent,q)
   assert.deepEqual(claimEvidence(q,other,other.filter(h=>supported(h,q))),[])
+})
+
+test('Only forced long-sentence split parts are fragments; neighboring complete sentence stays whole',()=>{
+  const q='Registration closes on 14 February.'
+  const text='Unrelated material. '+'word '.repeat(145)+'ends. '+q
+  const db=indexPages([page(text,2,'Long block')])
+  assert.deepEqual(db.entries.map(r=>r.claimFragment),[false,true,true,false])
+  assert.deepEqual(db.entries.map(r=>r.text),splitText(text))
+  assert.equal(checkClaim(db.entries[1].text,db.entries[1].text,db.entries[1]),'fragment')
+  assert.equal(checkClaim(q,db.entries[3].text,db.entries[3]),'quote')
 })

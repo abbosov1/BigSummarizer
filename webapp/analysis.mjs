@@ -34,20 +34,29 @@ function concreteSalience(text){
   return 1.25*Number(constraint)+.9*Number(quantity)
 }
 const numbered=/^\s*(?:\d{1,3}[.)]|[-•▪*])\s+/
-export function splitText(text){
+export function splitText(text,fragmentIndices=null){
   // A dot inside a number, hostname or version is not a sentence boundary.
   const chunks=text.match(/.+?(?:[.!?…]+[”"’»)]*(?=\s|$)|$)/gu)||[]
   const parts=[]
   for(let line of chunks){
     line=line.trim()
     if(!line)continue
-    if(parts.length&&/(?:\b(?:dr|mr|mrs|e\.g|i\.e|prof|etc|e\.g|vs)|^\d{1,3})\.$/iu.test(parts.at(-1)))line=parts.pop()+' '+line
+    let fractured=false
+    if(parts.length&&/(?:\b(?:dr|mr|mrs|e\.g|i\.e|prof|etc|e\.g|vs)|^\d{1,3})\.$/iu.test(parts.at(-1))){
+      fractured=fragmentIndices?.delete(parts.length-1)||false
+      line=parts.pop()+' '+line
+    }
     while(line.length>650){
       const i=line.lastIndexOf(' ',650)
       const cut=i>300?i:650
+      fractured=true
+      fragmentIndices?.add(parts.length)
       parts.push(line.slice(0,cut));line=line.slice(cut).trimStart()
     }
-    if(line)parts.push(line)
+    if(line){
+      if(fractured)fragmentIndices?.add(parts.length)
+      parts.push(line)
+    }
   }
   return parts
 }
@@ -93,7 +102,8 @@ export function indexPages(pages,capacity=180000){
       if(title&&!meta.test(text)){
         doc.major=text;doc.sub='';doc.titles.add(text);doc.used=0;doc.slot++
       }else if(heading&&!meta.test(text)){doc.sub=text}
-      for(const part of (block.kind==='fact'&&text.length<=650?[text]:splitText(text))){
+      const fragmentIndices=new Set()
+      for(const [partIndex,part] of (block.kind==='fact'&&text.length<=650?[text]:splitText(text,fragmentIndices)).entries()){
         const words=tokens(part),key=normalize(part)
         if(!key)continue
         const noise=block.kind==='margin'||meta.test(part)||(block.kind!=='fact'&&((part.includes('·')&&lex(part).length<10&&!/[.!]$/.test(part))||(part.includes('·')&&(/\b(?:v\d+\.\d+|git|port)\b|\d{1,3}\s*\/\s*\d{1,3}|\d\d\.\d\d\.\d{4}/i.test(part)||/^\d+\s*·/.test(part)))||/^[^\p{L}]*$/u.test(part)))
@@ -102,7 +112,7 @@ export function indexPages(pages,capacity=180000){
           (lex(part).length>=10||/[.!]$/.test(part)||numbered.test(part))&&!/^[\p{Lu}\d \-·]+$/u.test(part)
         if(narrative&&doc.used>=3500){doc.slot++;doc.used=0}
         const row={i:entries.length,major:title,title:page.title,page:page.page,file,text:part,words,key,noise,heading,narrative,fact,
-          claimFragment:text.length>650,section:doc.major,sub:doc.sub,topic:new Set(tokens(doc.major+' '+doc.sub)),group:JSON.stringify([file,doc.slot]),lead}
+          claimFragment:fragmentIndices.has(partIndex),section:doc.major,sub:doc.sub,topic:new Set(tokens(doc.major+' '+doc.sub)),group:JSON.stringify([file,doc.slot]),lead}
         entries.push(row)
         if(narrative){lead=false;doc.used+=part.length}
         const scope=JSON.stringify([file,key])

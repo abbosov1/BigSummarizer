@@ -102,7 +102,7 @@ export function indexPages(pages,capacity=180000){
           (lex(part).length>=10||/[.!]$/.test(part)||numbered.test(part))&&!/^[\p{Lu}\d \-·]+$/u.test(part)
         if(narrative&&doc.used>=3500){doc.slot++;doc.used=0}
         const row={i:entries.length,major:title,title:page.title,page:page.page,file,text:part,words,key,noise,heading,narrative,fact,
-          section:doc.major,sub:doc.sub,topic:new Set(tokens(doc.major+' '+doc.sub)),group:JSON.stringify([file,doc.slot]),lead}
+          claimFragment:text.length>650,section:doc.major,sub:doc.sub,topic:new Set(tokens(doc.major+' '+doc.sub)),group:JSON.stringify([file,doc.slot]),lead}
         entries.push(row)
         if(narrative){lead=false;doc.used+=part.length}
         const scope=JSON.stringify([file,key])
@@ -403,20 +403,49 @@ function claimText(s){
   return s.normalize('NFKC').toLowerCase().replace(/[‘’ʻʼ`]/gu,"'").replace(/\s+/g,' ').trim()
 }
 const hasNegation=s=>/(?:^|[^\p{L}])(?:emas|yo'?q|not|never|no|cannot|не|нет|никогда)(?!\p{L})|(?:maydi|magan|mayman|madi|n't)(?!\p{L})/iu.test(s)
-export function checkClaim(statement,evidence){
-  const a=claimText(statement).replace(/[.!?]+$/,'')
-  const b=claimText(evidence)
-  if(a&&b.replace(/[.!?]+$/,'')===a)return 'quote'
+// A lexical match is evidence of wording, never an entailment or truth check.
+// Remove terminal punctuation and paired quotation marks for matching only.
+function claimBody(s){
+  let value=claimText(s).replace(/[.!?…]+$/u,'').trim()
+  const pairs=new Map([['"','"'],["'","'"],['“','”'],['«','»'],['„','“'],['‘',"'"]])
+  if(value.length>1&&pairs.get(value[0])===value.at(-1))
+    value=value.slice(1,-1).trim().replace(/[.!?…]+$/u,'').trim()
+  return value
+}
+const isSourceQuestion=s=>/\?[.!?…]*[”"’»'\)\]]*[.!?…]*$/u.test(claimText(s))
+export function checkClaim(statement,evidence,row=null){
+  const a=claimBody(statement),b=claimBody(evidence)
+  const question=isSourceQuestion(evidence)
+  if(a&&b===a)return question?'question':row?.heading||row?.claimFragment?'fragment':'quote'
   const set=new Set(numbers(evidence))
   if(numbers(statement).some(n=>!set.has(n)))return 'number'
   if(hasNegation(a)!==hasNegation(b))return 'polarity'
   let start=a?b.indexOf(a):-1
   while(start>=0){
     const end=start+a.length
-    if((!start||!/[\p{L}\d']/u.test(b[start-1]))&&(!b[end]||!/[\p{L}\d']/u.test(b[end])))return 'quote'
+    if((!start||!/[\p{L}\d']/u.test(b[start-1]))&&(!b[end]||!/[\p{L}\d']/u.test(b[end])))return question?'question':'fragment'
     start=b.indexOf(a,start+1)
   }
   return 'inspect'
+}
+
+// Literal matches are eligible even if lexical support was too low, as before.
+// A whole row takes precedence over a fragment or question. Retain separately
+// cited, lexically supported number/negation differences without calling them
+// factual contradictions; related rows may have different scope.
+export function claimEvidence(statement,hits,valid){
+  const matches=hits.map(h=>({r:h.r,kind:checkClaim(statement,h.r.text,h.r)}))
+  const supported=valid.map(h=>({r:h.r,kind:checkClaim(statement,h.r.text,h.r)}))
+  const best=matches.find(h=>h.kind==='quote')||
+    matches.find(h=>h.kind==='fragment'||h.kind==='question')||supported[0]
+  if(!best)return []
+  const differences=supported.filter(h=>h.r.i!==best.r.i&&(h.kind==='number'||h.kind==='polarity'))
+  const extra=[]
+  for(const hit of differences){
+    if(hit.kind===best.kind||extra.some(x=>x.kind===hit.kind))continue
+    extra.push(hit)
+  }
+  return [best,...extra]
 }
 
 // Describe a repeated chapter structure from the layout, without guessing what the document says.

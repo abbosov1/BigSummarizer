@@ -211,6 +211,106 @@ def exercise(page, base):
     assert page.locator("#filename").inner_text() == "ReaderCap.txt"
     assert prior in ask("Ariza qachon topshiriladi?", "#go")
     print("Actual Chromium CSV and empty-cap controls: prior row retained, cut row excluded, explicit warning", flush=True)
+
+    # Actual claim verifier UI on original fictional evidence; no optional models.
+    cases = [
+  [
+    "Registration closes on 14 February.",
+    "Draft date under review: registration closes on 14 February.",
+    "fragment"
+  ],
+  [
+    "The fee is 200 USD.",
+    "Only if the waiver expires, the fee is 200 USD.",
+    "fragment"
+  ],
+  [
+    "To‘lov 200 dollar.",
+    "Imtiyoz muddati tugasa, to‘lov 200 dollar.",
+    "fragment"
+  ],
+  [
+    "Заявки принимаются до 14 февраля.",
+    "Предварительный вариант: заявки принимаются до 14 февраля.",
+    "fragment"
+  ],
+  [
+    "Registration closes on 14 February.",
+    "Registration closes on 14 February for returning applicants only.",
+    "fragment"
+  ],
+  [
+    "Registration closes on 14 February.",
+    "Registration closes on 14 February?",
+    "question"
+  ],
+  [
+    "Registration closes on 14 February.",
+    "Registration closes on 14 February.",
+    "quote"
+  ],
+  [
+    "Registration closes on 14 February.",
+    "Registration closes on 19 February.",
+    "number"
+  ],
+  [
+    "Registration closes on 14 February.",
+    "It is not true that registration closes on 14 February.",
+    "polarity"
+  ],
+  [
+    "Registration closes on 14 February.",
+    "“Registration closes on 14 February?”",
+    "question"
+  ],
+  [
+    "To‘lov 200 dollar.",
+    "To'lov 200 dollar!",
+    "quote"
+  ]
+]
+    verdicts = {
+        "fragment": "Bu fikr manbadagi parcha ichida yoki sarlavhada uchraydi; to‘liq fikr tasdiqlanmaydi.",
+        "question": "Manba buni savol shaklida keltiradi; bu tasdiq emas.",
+        "quote": "Bu matn manbada alohida satr sifatida uchraydi; bu fikrning haqiqatini tasdiqlamaydi.",
+        "number": "Raqam eng yaqin parchaga mos kelmadi.",
+        "polarity": "Inkor shaklida farq bor.",
+    }
+    for i, (q, source, kind) in enumerate(cases):
+        name = f"Claim{i}.txt"
+        page.locator("#file").set_input_files({"name": name, "mimeType": "text/plain", "buffer": source.encode()})
+        page.wait_for_function("(name)=>document.querySelector('#filename').textContent===name && !document.querySelector('#verify').disabled", arg=name)
+        answer = ask(q, "#verify")
+        box = page.locator("#out article").last.locator(".answer")
+        assert verdicts[kind] in answer and source in answer, (q, source, kind, answer)
+        assert box.locator(".cite").count() == 1, answer
+        assert box.locator(".cite").get_attribute("title") == name + " · 1-sahifa · Asl matnni ochish", answer
+        print("Actual Chromium claim verifier:", kind, answer.replace("\\n", " | "), flush=True)
+
+    q=cases[0][0]
+    page.locator("#file").set_input_files([
+        {"name": "Draft.txt", "mimeType": "text/plain", "buffer": cases[0][1].encode()},
+        {"name": "Exact.txt", "mimeType": "text/plain", "buffer": cases[6][1].encode()},
+        {"name": "Difference.txt", "mimeType": "text/plain", "buffer": cases[7][1].encode()},
+        {"name": "Polarity.txt", "mimeType": "text/plain", "buffer": cases[8][1].encode()},
+    ])
+    page.wait_for_function("()=>document.querySelector('#filename').textContent==='4 ta hujjat' && !document.querySelector('#verify').disabled")
+    answer=ask(q, "#verify")
+    box=page.locator("#out article").last.locator(".answer")
+    assert all(verdicts[k] in answer for k in ("quote", "number", "polarity")), answer
+    assert all(cases[i][1] in answer for i in (6,7,8)), answer
+    assert cases[0][1] not in answer, answer
+    assert [c.get_attribute("title") for c in box.locator(".cite").all()] == [
+        "Exact.txt · 1-sahifa · Asl matnni ochish", "Polarity.txt · 1-sahifa · Asl matnni ochish", "Difference.txt · 1-sahifa · Asl matnni ochish"
+    ], answer
+    # Headings are not standalone factual assertions; unrelated or heading-only source abstains.
+    for name, source in (("Heading.md", "# Registration closes on 14 February."), ("Unrelated.txt", "The sun is bright.")):
+        page.locator("#file").set_input_files({"name":name,"mimeType":"text/plain","buffer":source.encode()})
+        page.wait_for_function("(name)=>document.querySelector('#filename').textContent===name && !document.querySelector('#verify').disabled",arg=name)
+        answer=ask(q, "#verify")
+        assert verdicts["quote"] not in answer and ("yetarli dalil topilmadi" in answer.lower() or verdicts["fragment"] in answer), answer
+    print("Actual Chromium claim scope: standalone row preferred; both differences cited, heading/no-evidence fail closed", flush=True)
     assert not errors, errors
 
 

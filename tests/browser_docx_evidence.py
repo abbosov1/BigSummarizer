@@ -270,7 +270,117 @@ def exercise(page, base):
     "quote"
   ]
 ]
+    cases.extend([
+  [
+    "The 2027 annual registration fee for returning students is $1200.",
+    "The 2027 annual registration fee for returning students is $1,200.00.",
+    "inspect"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $1,200.00.",
+    "The 2027 annual registration fee for returning students is $1200.",
+    "inspect"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $12.345.",
+    "The 2027 annual registration fee for returning students is $12,345,678.",
+    "number"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $12,345,678.",
+    "The 2027 annual registration fee for returning students is $12.345.",
+    "number"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $12345678.",
+    "The 2027 annual registration fee for returning students is $12,345,678.",
+    "inspect"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $12,345,678.",
+    "The 2027 annual registration fee for returning students is $12345678.",
+    "inspect"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $1200.",
+    "The 2027 annual registration fee for returning students is −$1200.",
+    "number"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is −$1200.",
+    "The 2027 annual registration fee for returning students is $1200.",
+    "number"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $1201.",
+    "The 2027 annual registration fee for returning students is $1,200.00.",
+    "number"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $1,200.00.",
+    "The 2027 annual registration fee for returning students is $1201.",
+    "number"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $1,234.",
+    "The 2027 annual registration fee for returning students is $1234.",
+    "inspect"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $1234.",
+    "The 2027 annual registration fee for returning students is $1,234.",
+    "inspect"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $1200; 7%.",
+    "The 2027 annual registration fee for returning students is $1,200.00; 7.",
+    "number"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $1200; 7.",
+    "The 2027 annual registration fee for returning students is $1,200.00; 7.",
+    "inspect"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $5 and 1200.",
+    "The 2027 annual registration fee for returning students is $1200 and 5.",
+    "number"
+  ]
+])
+    cases.extend([
+  [
+    "The annual fee for returning students is $1,234.",
+    "The annual fee for returning students is $1.234.",
+    "inspect"
+  ],
+  [
+    "The annual fee for returning students is $1.234.",
+    "The annual fee for returning students is $1,234.",
+    "inspect"
+  ],
+  [
+    "Talabalar uchun yillik to‘lov $1,234.",
+    "Talabalar uchun yillik to‘lov $1.234.",
+    "inspect"
+  ],
+  [
+    "Talabalar uchun yillik to‘lov $1.234.",
+    "Talabalar uchun yillik to‘lov $1,234.",
+    "inspect"
+  ],
+  [
+    "Годовая плата для студентов составляет $1,234.",
+    "Годовая плата для студентов составляет $1.234.",
+    "inspect"
+  ],
+  [
+    "Годовая плата для студентов составляет $1.234.",
+    "Годовая плата для студентов составляет $1,234.",
+    "inspect"
+  ]
+])
     verdicts = {
+        "inspect": "Bog‘liq parcha topildi. Fikrni tasdiqlash uchun dalil yetarli emas.",
         "fragment": "Bu fikr manbadagi parcha ichida yoki sarlavhada uchraydi; to‘liq fikr tasdiqlanmaydi.",
         "question": "Manba buni savol shaklida keltiradi; bu tasdiq emas.",
         "quote": "Bu matn manbada alohida satr sifatida uchraydi; bu fikrning haqiqatini tasdiqlamaydi.",

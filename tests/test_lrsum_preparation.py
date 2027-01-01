@@ -173,6 +173,99 @@ class PinnedShardGate(unittest.TestCase):
         self.assertEqual(new_data, old_data)
 
 
+class TrainingDependencyGate(unittest.TestCase):
+    def _run_train(self, model_proto, *, cuda=True):
+        """Exercise exact CLI training control flow with isolated, non-network stubs."""
+        import sys
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import Mock, patch
+        from scripts import train_lrsum_mt5 as training
+
+        if model_proto is None:
+            sentencepiece = None
+        else:
+            sentencepiece = ModuleType("sentencepiece")
+            sentencepiece.sentencepiece_model_pb2 = SimpleNamespace(ModelProto=model_proto)
+        tokenizer = Mock(side_effect=RuntimeError("fixture reached tokenizer; stop before loading"))
+        model = Mock(side_effect=AssertionError("unexpected model load"))
+        fake_torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: cuda))
+        fake_transformers = SimpleNamespace(
+            AutoTokenizer=SimpleNamespace(from_pretrained=tokenizer),
+            AutoModelForSeq2SeqLM=SimpleNamespace(from_pretrained=model),
+            DataCollatorForSeq2Seq=None, Seq2SeqTrainer=None,
+            Seq2SeqTrainingArguments=None, set_seed=lambda _: None,
+        )
+        with patch.dict(sys.modules, {
+            "torch": fake_torch, "sentencepiece": sentencepiece,
+            "datasets": SimpleNamespace(Dataset=None),
+            "peft": SimpleNamespace(LoraConfig=None, TaskType=None, get_peft_model=None),
+            "transformers": fake_transformers,
+        }), patch.object(training, "read_prepared", side_effect=AssertionError("unexpected data load")) as data:
+            with self.assertRaises(RuntimeError) as captured:
+                training.train(None)
+        model.assert_not_called()
+        data.assert_not_called()
+        return captured.exception, tokenizer
+
+    class WorkingProto:
+        def __init__(self):
+            from types import SimpleNamespace
+            self.trainer_spec = SimpleNamespace(vocab_size=8000)
+
+        def SerializeToString(self):
+            return str(self.trainer_spec.vocab_size).encode()
+
+        def ParseFromString(self, payload):
+            self.trainer_spec.vocab_size = int(payload)
+
+    def test_missing_dependency_stops_before_remote_access(self):
+        error, tokenizer = self._run_train(None)
+        self.assertIn("protobuf==6.33.6", str(error))
+        self.assertIsInstance(error.__cause__, ImportError)
+        tokenizer.assert_not_called()
+
+    def test_working_dependency_reaches_original_pinned_tokenizer_path(self):
+        from scripts.train_lrsum_mt5 import MODEL, MODEL_REV
+
+        error, tokenizer = self._run_train(self.WorkingProto)
+        self.assertIn("fixture reached tokenizer", str(error))
+        tokenizer.assert_called_once_with(MODEL, revision=MODEL_REV)
+
+    def test_schema_serialization_failure_stops_before_remote_access(self):
+        class BadSerialize(self.WorkingProto):
+            def SerializeToString(self):
+                raise TypeError("fixture serialization failed")
+
+        error, tokenizer = self._run_train(BadSerialize)
+        self.assertIn("preflight failed", str(error))
+        self.assertIsInstance(error.__cause__, TypeError)
+        tokenizer.assert_not_called()
+
+    def test_schema_parse_failure_stops_before_remote_access(self):
+        class BadParse(self.WorkingProto):
+            def ParseFromString(self, payload):
+                raise ValueError("fixture parse failed")
+
+        error, tokenizer = self._run_train(BadParse)
+        self.assertIn("fixture parse failed", str(error.__cause__))
+        tokenizer.assert_not_called()
+
+    def test_schema_roundtrip_value_mismatch_stops_before_remote_access(self):
+        class WrongValue(self.WorkingProto):
+            def ParseFromString(self, payload):
+                self.trainer_spec.vocab_size = 19
+
+        error, tokenizer = self._run_train(WrongValue)
+        self.assertIn("round-trip changed", str(error.__cause__))
+        tokenizer.assert_not_called()
+
+    def test_cuda_absent_retains_existing_failure_before_dependency_check(self):
+        error, tokenizer = self._run_train(None, cuda=False)
+        self.assertIn("CUDA required", str(error))
+        self.assertIsNone(error.__cause__)
+        tokenizer.assert_not_called()
+
+
 class EvaluationGate(unittest.TestCase):
     def test_checkpoint_options_preserve_default_and_bound_pilot_saves(self):
         self.assertEqual(checkpoint_options(0), {"eval_strategy": "epoch", "save_strategy": "epoch"})

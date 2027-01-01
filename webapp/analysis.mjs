@@ -409,6 +409,35 @@ export function numbers(s){
   const values=text.match(/(?:(?<![\p{L}\p{N}])[-+])?\d+(?:[.,]\d+)?(?:\s*(?:%|percent(?!\p{L})|foiz(?!\p{L})|процент(?:а|ов)?(?!\p{L})))?/giu)||[]
   return values.map(x=>x.replace(/^\+/,'').replace(',','.').replace(/\s*[%\p{L}]+$/u,'%'))
 }
+// Compare explicitly dollar-marked, well-formed English-style amounts separately
+// from other numbers. Keep exact digit strings, not floating point values.
+// Unsupported/malformed formats fall back to the existing numeric heuristic;
+// this is a wording/difference check, not a currency conversion or truth check.
+function dollarNumbers(s){
+  const t=s.normalize('NFKC').replace(/−/gu,'-')
+  const amounts=[]
+  let invalid=false
+  const rest=t.replace(/(?<![\p{L}\p{N}$+\-])([+-]?)\$([+-]?)(\d+(?:[.,]+\d+)*)/gu,(all,before,after,value,offset)=>{
+    if(before&&after||!(/^\d+(?:\.\d+)?$/.test(value)||/^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$/.test(value))){
+      invalid=true
+      return all
+    }
+    // Do not consume only a prefix of a space-grouped amount, malformed
+    // dollar notation, percent, or an identifier. The sentence period is OK.
+    const tail=t.slice(offset+all.length)
+    if(/^(?:[\p{L}\p{N}$]|[.,]+\d| +\d{3}(?:\D|$)|\s*(?:%|percent\b|foiz\b|процент))/iu.test(tail)){
+      invalid=true
+      return all
+    }
+    const [whole,fraction='']=value.replace(/,/g,'').split('.')
+    const digits=whole.replace(/^0+(?=\d)/,'')
+    const decimals=fraction.replace(/0+$/,'')
+    const sign=(before||after)==='-'&&(digits!=='0'||decimals)?'-':''
+    amounts.push('dollar:'+sign+digits+(decimals?'.'+decimals:''))
+    return ' '
+  })
+  return !invalid&&amounts.length&&!rest.includes('$')?[...numbers(rest),...amounts]:null
+}
 function claimText(s){
   return s.normalize('NFKC').toLowerCase().replace(/[‘’ʻʼ`]/gu,"'").replace(/\s+/g,' ').trim()
 }
@@ -427,8 +456,9 @@ export function checkClaim(statement,evidence,row=null){
   const a=claimBody(statement),b=claimBody(evidence)
   const question=isSourceQuestion(evidence)
   if(a&&b===a)return question?'question':row?.heading||row?.claimFragment?'fragment':'quote'
-  const set=new Set(numbers(evidence))
-  if(numbers(statement).some(n=>!set.has(n)))return 'number'
+  const aDollar=dollarNumbers(statement),bDollar=dollarNumbers(evidence)
+  const set=new Set(aDollar&&bDollar?bDollar:numbers(evidence))
+  if((aDollar&&bDollar?aDollar:numbers(statement)).some(n=>!set.has(n)))return 'number'
   if(hasNegation(a)!==hasNegation(b))return 'polarity'
   let start=a?b.indexOf(a):-1
   while(start>=0){

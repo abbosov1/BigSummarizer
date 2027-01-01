@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
 import re
 import unicodedata
@@ -229,16 +230,120 @@ def verify_sentencepiece_protobuf():
         ) from exc
 
 
+def training_precision_profile(torch):
+    """One directly launched NVIDIA CUDA GPU; never infer BF16 from emulation."""
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA required for this experiment; no CPU training fallback")
+    version = str(torch.__version__)
+    if not re.fullmatch(r"2\.[678]\.\d+(?:\+[\w.]+)?", version):
+        raise RuntimeError(f"Unsupported PyTorch {version}; require stable >=2.6,<2.9")
+    runtime = torch.version.cuda
+    if not runtime or torch.version.hip:
+        raise RuntimeError("One NVIDIA CUDA device required; ROCm is not validated")
+    if torch.cuda.device_count() != 1 or torch.cuda.current_device() != 0:
+        raise RuntimeError("Expose exactly one NVIDIA CUDA GPU (logical cuda:0) for this CLI")
+    if torch.distributed.is_initialized():
+        raise RuntimeError("Distributed training is not supported by this CLI precision profile")
+    for name in ("WORLD_SIZE", "LOCAL_WORLD_SIZE", "PMI_SIZE", "OMPI_COMM_WORLD_SIZE", "MV2_COMM_WORLD_SIZE"):
+        if os.environ.get(name, "1") != "1":
+            raise RuntimeError(f"Distributed environment {name} is unsupported")
+    if os.environ.get("LOCAL_RANK", "-1") != "-1" or os.environ.get("RANK", "0") != "0":
+        raise RuntimeError("Direct single-process CUDA launch required")
+    for name in ("ACCELERATE_USE_CPU", "ACCELERATE_USE_DEEPSPEED", "ACCELERATE_USE_FSDP",
+                 "ACCELERATE_USE_MEGATRON_LM", "ACCELERATE_USE_SAGEMAKER"):
+        if os.environ.get(name, "false").lower() not in ("", "0", "false", "no", "off"):
+            raise RuntimeError(f"Unsupported training backend override: {name}")
+    if os.environ.get("ACCELERATE_TORCH_DEVICE", "cuda:0") != "cuda:0":
+        raise RuntimeError("Conflicting ACCELERATE_TORCH_DEVICE; use logical cuda:0")
+    properties = torch.cuda.get_device_properties(0)
+    native = bool(torch.cuda.is_bf16_supported(including_emulation=False))
+    if native and properties.major < 8:
+        raise RuntimeError("Inconsistent native BF16 capability; stop rather than enable emulation")
+    mixed = "bf16" if native else "no"
+    inherited = os.environ.get("ACCELERATE_MIXED_PRECISION")
+    if inherited is not None and inherited != mixed:
+        raise RuntimeError(f"Conflicting ACCELERATE_MIXED_PRECISION: expected {mixed}; clear the override")
+    return {"policy": "single-nvidia-native-bf16-v1", "device_index": 0, "device_count": 1,
+            "device_name": properties.name, "compute_capability": [properties.major, properties.minor],
+            "total_memory_bytes": properties.total_memory, "cuda_runtime": runtime, "torch_version": version,
+            "mixed_precision": mixed, "bf16": native, "fp16": False}
+
+
+def validate_training_output(args, profile):
+    """Reject unknown outputs and cross-run/legacy resumes before any model access."""
+    output = args.output
+    metadata = output / "experiment.json"
+    if output.is_symlink() or (output.exists() and not output.is_dir()) or metadata.is_symlink():
+        raise ValueError("Invalid output or symlink; choose a fresh output directory")
+    if args.resume:
+        checkpoint = Path(args.resume)
+        if (checkpoint.is_symlink() or not checkpoint.is_dir()
+                or not re.fullmatch(r"checkpoint-[1-9]\d*", checkpoint.name)
+                or checkpoint.resolve().parent != output.resolve()):
+            raise ValueError("Resume must be a direct checkpoint-N child of the selected output directory")
+        if not metadata.is_file():
+            raise ValueError("Resume metadata missing; preserve existing files and choose a fresh output directory")
+        try:
+            existing = json.loads(metadata.read_text())
+        except (OSError, ValueError) as exc:
+            raise ValueError("Unreadable resume metadata; preserve existing files and choose a fresh output directory") from exc
+        if not isinstance(existing, dict) or existing.get("precision_profile") != profile:
+            raise ValueError("Legacy or mismatched precision profile; preserve existing files and choose a fresh output directory")
+        return metadata, existing, str(checkpoint.resolve())
+    if output.exists() and any(output.iterdir()):
+        raise ValueError("Existing or unknown output; choose a fresh empty output directory")
+    return metadata, None, None
+
+
+def verify_configured_precision(config, profile):
+    expected = profile["mixed_precision"]
+    if (str(config.device) != "cuda:0" or config.n_gpu != 1 or config.world_size != 1
+            or config.bf16 != profile["bf16"] or config.fp16
+            or os.environ.get("ACCELERATE_MIXED_PRECISION", "no") != expected):
+        raise RuntimeError("TrainingArguments device/precision does not match the selected CUDA profile")
+
+
+def verify_effective_precision(trainer, torch, profile):
+    accelerator = trainer.accelerator
+    device = accelerator.device
+    if (device.type != "cuda" or device.index not in (None, 0) or torch.cuda.current_device() != 0
+            or accelerator.num_processes != 1 or accelerator.mixed_precision != profile["mixed_precision"]):
+        raise RuntimeError("Accelerator effective device/precision differs from the selected CUDA profile")
+
+
 def train(args):
     import torch
 
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA required for this experiment; no CPU training fallback")
     verify_sentencepiece_protobuf()
+    profile = training_precision_profile(torch)
+    metadata, existing, resume = validate_training_output(args, profile)
+    training = balanced_sample(read_prepared(args.data, "train"), args.train_per_language)
+    validation = balanced_sample(read_prepared(args.data, "validation"), args.validation_per_language)
+    experiment = {"model": MODEL, "model_revision": MODEL_REV, "dataset_revision": CORPUS_REV,
+        "train_count": len(training), "validation_count": len(validation),
+        "source_tokens": args.source_tokens, "target_tokens": args.target_tokens, "epochs": args.epochs,
+        "checkpoint_steps": args.checkpoint_steps, "seed": SEED, "precision_profile": profile,
+        "data_manifest": json.loads((args.data / "manifest.json").read_text())}
+    if existing is not None and existing != experiment:
+        raise ValueError("Resume configuration or corpus manifest changed; choose a fresh output directory")
+
     from datasets import Dataset
     from peft import LoraConfig, TaskType, get_peft_model
     from transformers import (AutoModelForSeq2SeqLM, AutoTokenizer, DataCollatorForSeq2Seq,
                               Seq2SeqTrainer, Seq2SeqTrainingArguments, set_seed)
+    config = Seq2SeqTrainingArguments(output_dir=str(args.output), seed=SEED, data_seed=SEED,
+        num_train_epochs=args.epochs, learning_rate=2e-4, per_device_train_batch_size=1,
+        per_device_eval_batch_size=1, gradient_accumulation_steps=16, gradient_checkpointing=True,
+        bf16=profile["bf16"], fp16=False, **checkpoint_options(args.checkpoint_steps),
+        save_total_limit=2, load_best_model_at_end=True, metric_for_best_model="eval_loss",
+        greater_is_better=False, report_to="none", logging_steps=25, predict_with_generate=False,
+        push_to_hub=False)
+    verify_configured_precision(config, profile)
+    print(f"CUDA precision profile: {json.dumps(profile, ensure_ascii=False)}")
+    if not profile["bf16"]:
+        print("Native BF16 unavailable: FP32 only; memory fit and speed are not established.")
     set_seed(SEED)
     tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=MODEL_REV)
     base = AutoModelForSeq2SeqLM.from_pretrained(MODEL, revision=MODEL_REV, use_safetensors=False, weights_only=True)
@@ -258,32 +363,15 @@ def train(args):
                                      truncation=True, max_length=args.target_tokens)["input_ids"]
         return Dataset.from_dict(inputs)
 
-    training = balanced_sample(read_prepared(args.data, "train"), args.train_per_language)
-    validation = balanced_sample(read_prepared(args.data, "validation"), args.validation_per_language)
-    config = Seq2SeqTrainingArguments(output_dir=str(args.output), seed=SEED, data_seed=SEED,
-        num_train_epochs=args.epochs, learning_rate=2e-4, per_device_train_batch_size=1,
-        per_device_eval_batch_size=1, gradient_accumulation_steps=16, gradient_checkpointing=True,
-        bf16=torch.cuda.is_bf16_supported(), fp16=False, **checkpoint_options(args.checkpoint_steps),
-        save_total_limit=2, load_best_model_at_end=True, metric_for_best_model="eval_loss",
-        greater_is_better=False, report_to="none", logging_steps=25, predict_with_generate=False,
-        push_to_hub=False)
     trainer = Seq2SeqTrainer(model=model, args=config, train_dataset=make(training),
         eval_dataset=make(validation), processing_class=tokenizer,
         data_collator=DataCollatorForSeq2Seq(tokenizer, model=model))
-    experiment = {"model": MODEL, "model_revision": MODEL_REV, "dataset_revision": CORPUS_REV,
-        "train_count": len(training), "validation_count": len(validation),
-        "source_tokens": args.source_tokens, "target_tokens": args.target_tokens, "epochs": args.epochs,
-        "checkpoint_steps": args.checkpoint_steps,
-        "seed": SEED, "data_manifest": json.loads((args.data / "manifest.json").read_text())}
+    verify_effective_precision(trainer, torch, profile)
     args.output.mkdir(parents=True, exist_ok=True)
-    metadata = args.output / "experiment.json"
-    if args.resume:
-        if not metadata.exists() or json.loads(metadata.read_text()) != experiment:
-            raise ValueError("Resume configuration or corpus manifest changed")
-    elif metadata.exists():
-        raise ValueError("Existing experiment: specify --resume or a new --output directory")
-    metadata.write_text(json.dumps(experiment, indent=2))
-    trainer.train(resume_from_checkpoint=args.resume)
+    if existing is None:
+        with metadata.open("x", encoding="utf-8") as target:
+            json.dump(experiment, target, indent=2)
+    trainer.train(resume_from_checkpoint=resume)
     trainer.save_model(str(args.output / "adapter"))
     tokenizer.save_pretrained(args.output / "adapter")
 

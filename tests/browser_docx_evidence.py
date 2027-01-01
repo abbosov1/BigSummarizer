@@ -347,6 +347,38 @@ def exercise(page, base):
     "number"
   ]
 ])
+    cases.extend([
+  [
+    "The annual fee for returning students is $1,234.",
+    "The annual fee for returning students is $1.234.",
+    "inspect"
+  ],
+  [
+    "The annual fee for returning students is $1.234.",
+    "The annual fee for returning students is $1,234.",
+    "inspect"
+  ],
+  [
+    "Talabalar uchun yillik to‘lov $1,234.",
+    "Talabalar uchun yillik to‘lov $1.234.",
+    "inspect"
+  ],
+  [
+    "Talabalar uchun yillik to‘lov $1.234.",
+    "Talabalar uchun yillik to‘lov $1,234.",
+    "inspect"
+  ],
+  [
+    "Годовая плата для студентов составляет $1,234.",
+    "Годовая плата для студентов составляет $1.234.",
+    "inspect"
+  ],
+  [
+    "Годовая плата для студентов составляет $1.234.",
+    "Годовая плата для студентов составляет $1,234.",
+    "inspect"
+  ]
+])
     verdicts = {
         "inspect": "Bog‘liq parcha topildi. Fikrni tasdiqlash uchun dalil yetarli emas.",
         "fragment": "Bu fikr manbadagi parcha ichida yoki sarlavhada uchraydi; to‘liq fikr tasdiqlanmaydi.",

@@ -209,14 +209,36 @@ def checkpoint_options(interval):
     return {"eval_strategy": "epoch", "save_strategy": "epoch"}
 
 
+def verify_sentencepiece_protobuf():
+    """Exercise the actual generated schema without loading tokenizer/model/data files."""
+    try:
+        from sentencepiece import sentencepiece_model_pb2
+
+        original = sentencepiece_model_pb2.ModelProto()
+        original.trainer_spec.vocab_size = 17
+        restored = sentencepiece_model_pb2.ModelProto()
+        restored.ParseFromString(original.SerializeToString())
+        if restored.trainer_spec.vocab_size != 17:
+            raise ValueError("SentencePiece schema round-trip changed the test value")
+    except Exception as exc:
+        raise RuntimeError(
+            "SentencePiece/Protobuf preflight failed. In a fresh authorized training environment "
+            "use sentencepiece==0.2.0 and protobuf==6.33.6 as documented in "
+            "docs/lrsum_mt5_experiment.md; check the original error. "
+            "No model or training data was loaded."
+        ) from exc
+
+
 def train(args):
     import torch
+
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA required for this experiment; no CPU training fallback")
+    verify_sentencepiece_protobuf()
     from datasets import Dataset
     from peft import LoraConfig, TaskType, get_peft_model
     from transformers import (AutoModelForSeq2SeqLM, AutoTokenizer, DataCollatorForSeq2Seq,
                               Seq2SeqTrainer, Seq2SeqTrainingArguments, set_seed)
-    if not torch.cuda.is_available():
-        raise RuntimeError("CUDA required for this experiment; no CPU training fallback")
     set_seed(SEED)
     tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=MODEL_REV)
     base = AutoModelForSeq2SeqLM.from_pretrained(MODEL, revision=MODEL_REV, use_safetensors=False, weights_only=True)

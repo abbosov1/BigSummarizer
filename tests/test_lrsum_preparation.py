@@ -193,7 +193,7 @@ class TrainingDependencyGate(unittest.TestCase):
             AutoTokenizer=SimpleNamespace(from_pretrained=tokenizer),
             AutoModelForSeq2SeqLM=SimpleNamespace(from_pretrained=model),
             DataCollatorForSeq2Seq=None, Seq2SeqTrainer=None,
-            Seq2SeqTrainingArguments=Mock(return_value=SimpleNamespace(device='cuda:0', n_gpu=1, world_size=1, bf16=False, fp16=False)), set_seed=lambda _: None,
+            Seq2SeqTrainingArguments=Mock(return_value=SimpleNamespace(device='cuda:0', n_gpu=1, world_size=1, parallel_mode=SimpleNamespace(value='not_parallel'), bf16=False, fp16=False)), set_seed=lambda _: None,
         )
         data_path = MagicMock()
         (data_path / "manifest.json").read_text.return_value = "{}"
@@ -347,13 +347,13 @@ class TrainingPrecisionGate(unittest.TestCase):
             import os
             # Emulate pinned TrainingArguments env selection, not GPU behavior.
             os.environ["ACCELERATE_MIXED_PRECISION"] = "bf16" if kwargs["bf16"] else os.environ.get("ACCELERATE_MIXED_PRECISION", "no")
-            return NS(**{**dict(device="cuda:0", n_gpu=1, world_size=1,
+            return NS(**{**dict(device="cuda:0", n_gpu=1, world_size=1, parallel_mode=NS(value="not_parallel"),
                                 bf16=kwargs["bf16"], fp16=kwargs["fp16"]),
                          **(config_override or {})})
         config_factory = Mock(side_effect=make_config)
         trainer = MagicMock()
         trainer.accelerator = NS(**{**dict(device=NS(type="cuda", index=0), num_processes=1,
-                                           mixed_precision=mode), **(effective_override or {})})
+                                           mixed_precision=mode, distributed_type=NS(value="NO")), **(effective_override or {})})
         fake_transformers = NS(AutoTokenizer=NS(from_pretrained=load_tokenizer),
                                AutoModelForSeq2SeqLM=NS(from_pretrained=load_model),
                                DataCollatorForSeq2Seq=Mock(), Seq2SeqTrainer=Mock(return_value=trainer),
@@ -443,13 +443,15 @@ class TrainingPrecisionGate(unittest.TestCase):
         self._rejected_early(self._fixture(env={"ACCELERATE_MIXED_PRECISION": "fp16"}), "Conflicting ACCELERATE_MIXED_PRECISION")
 
     def test_configured_and_effective_precision_checks(self):
-        for overrides in ({"device": "cpu"}, {"world_size": 2}, {"fp16": True}, {"bf16": False}):
+        from types import SimpleNamespace as NS
+        for overrides in ({"device": "cpu"}, {"world_size": 2}, {"fp16": True}, {"bf16": False},
+                              {"parallel_mode": NS(value="distributed")}):
             case = self._fixture(config_override=overrides)
             self.assertIn("TrainingArguments device/precision", str(case.error))
             case.tokenizer.assert_not_called()
             case.model.assert_not_called()
             case.trainer.train.assert_not_called()
-        for overrides in ({"mixed_precision": "fp16"}, {"num_processes": 2}):
+        for overrides in ({"mixed_precision": "fp16"}, {"num_processes": 2}, {"distributed_type": NS(value="DEEPSPEED")}):
             case = self._fixture(effective_override=overrides)
             self.assertIn("Accelerator effective", str(case.error))
             case.trainer.train.assert_not_called()

@@ -543,3 +543,135 @@ test('Dollar-format differences compare exact signed amounts without affirming w
   assert.equal(checkClaim('Стоимость 1234,56 рублей.', 'Стоимость 1 234,56 рублей.'),'inspect')
   assert.equal(checkClaim('Narxi 12345,67 so‘m.', 'Narxi 12 345,67 so‘m.'),'inspect')
 })
+
+const ambiguityCases=[
+  [
+    "The annual fee for returning students is $1,234.",
+    "The annual fee for returning students is $1.234.",
+    "inspect"
+  ],
+  [
+    "The annual fee for returning students is $1.234.",
+    "The annual fee for returning students is $1,234.",
+    "inspect"
+  ],
+  [
+    "The annual fee for returning students is $12.345.",
+    "The annual fee for returning students is $12,345,678.",
+    "number"
+  ],
+  [
+    "The annual fee for returning students is $12,345,678.",
+    "The annual fee for returning students is $12.345.",
+    "number"
+  ],
+  [
+    "The annual fee for returning students is $1,234.567.",
+    "The annual fee for returning students is $1.234.",
+    "number"
+  ],
+  [
+    "The annual fee for returning students is $1.234.",
+    "The annual fee for returning students is $1,234.567.",
+    "inspect"
+  ],
+  [
+    "The annual fee for returning students is − $1200.",
+    "The annual fee for returning students is $1200.",
+    "inspect"
+  ],
+  [
+    "The annual fee for returning students is $1200.",
+    "The annual fee for returning students is − $1200.",
+    "inspect"
+  ],
+  [
+    "Talabalar uchun yillik to‘lov $1,234.",
+    "Talabalar uchun yillik to‘lov $1.234.",
+    "inspect"
+  ],
+  [
+    "Talabalar uchun yillik to‘lov $1.234.",
+    "Talabalar uchun yillik to‘lov $1,234.",
+    "inspect"
+  ],
+  [
+    "Talabalar uchun yillik to‘lov $12.345.",
+    "Talabalar uchun yillik to‘lov $12,345,678.",
+    "number"
+  ],
+  [
+    "Talabalar uchun yillik to‘lov $12,345,678.",
+    "Talabalar uchun yillik to‘lov $12.345.",
+    "number"
+  ],
+  [
+    "Talabalar uchun yillik to‘lov $1,234.567.",
+    "Talabalar uchun yillik to‘lov $1.234.",
+    "number"
+  ],
+  [
+    "Talabalar uchun yillik to‘lov $1.234.",
+    "Talabalar uchun yillik to‘lov $1,234.567.",
+    "inspect"
+  ],
+  [
+    "Talabalar uchun yillik to‘lov − $1200.",
+    "Talabalar uchun yillik to‘lov $1200.",
+    "inspect"
+  ],
+  [
+    "Talabalar uchun yillik to‘lov $1200.",
+    "Talabalar uchun yillik to‘lov − $1200.",
+    "inspect"
+  ],
+  [
+    "Годовая плата для студентов составляет $1,234.",
+    "Годовая плата для студентов составляет $1.234.",
+    "inspect"
+  ],
+  [
+    "Годовая плата для студентов составляет $1.234.",
+    "Годовая плата для студентов составляет $1,234.",
+    "inspect"
+  ],
+  [
+    "Годовая плата для студентов составляет $12.345.",
+    "Годовая плата для студентов составляет $12,345,678.",
+    "number"
+  ],
+  [
+    "Годовая плата для студентов составляет $12,345,678.",
+    "Годовая плата для студентов составляет $12.345.",
+    "number"
+  ],
+  [
+    "Годовая плата для студентов составляет $1,234.567.",
+    "Годовая плата для студентов составляет $1.234.",
+    "number"
+  ],
+  [
+    "Годовая плата для студентов составляет $1.234.",
+    "Годовая плата для студентов составляет $1,234.567.",
+    "inspect"
+  ],
+  [
+    "Годовая плата для студентов составляет − $1200.",
+    "Годовая плата для студентов составляет $1200.",
+    "inspect"
+  ],
+  [
+    "Годовая плата для студентов составляет $1200.",
+    "Годовая плата для студентов составляет − $1200.",
+    "inspect"
+  ]
+]
+test('Plausible single comma decimal interpretations remain inconclusive across languages',()=>{
+  for(const [q,text,expected] of ambiguityCases){
+    const db=indexPages([page(text,2,'Fictional policy')]),hits=rank(db,q)
+    const [result]=claimEvidence(q,hits,hits.filter(h=>supported(h,q)))
+    assert.equal(result?.kind,expected,q+' / '+text)
+    assert.equal(result.r.text,text)
+    assert.equal(result.r.page,2)
+  }
+})

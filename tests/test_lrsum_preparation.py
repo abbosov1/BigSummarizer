@@ -48,6 +48,131 @@ class DatasetGate(unittest.TestCase):
         self.assertEqual(drops["eng/train/length"], 1)
         self.assertEqual(drops["eng/train/missing"], 1)
 
+class PinnedShardGate(unittest.TestCase):
+    def test_all_pins_match_historical_audit(self):
+        import re
+        from pathlib import Path
+        from scripts.train_lrsum_mt5 import CORPUS_REV, audited_source_shards
+
+        report = (Path(__file__).resolve().parents[1] / "EVAL-LRSUM-20261228.md").read_text()
+        self.assertIn(CORPUS_REV, report)
+        rows = re.findall(r"^\| ((?:eng|rus|uzb)/(?:train|validation|test)) \| (\d+) \| (\d+) \| `([a-f0-9]{64})` \|$", report, re.M)
+        expected = {path: {"rows": int(n), "bytes": int(size), "sha256": digest}
+                    for path, n, size, digest in rows}
+        self.assertEqual(len(expected), 9)
+        self.assertEqual(audited_source_shards(), expected)
+        self.assertEqual(sum(item["rows"] for item in expected.values()), 51692)
+
+    def test_valid_shard_decodes_after_partial_reads(self):
+        import hashlib
+        import io
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from scripts.train_lrsum_mt5 import PINNED_SHARDS, decode_pinned_shard
+
+        data = b"synthetic-fixture"
+        pair = ("eng", "test")
+
+        class PartialStream(io.BytesIO):
+            def read(self, size):
+                return super().read(min(size, 3))
+
+        expected_rows = [{"id": "example"}]
+        decoder = Mock(return_value=SimpleNamespace(num_rows=2622, to_pylist=lambda: expected_rows))
+        with patch.dict(PINNED_SHARDS, {pair: (len(data), hashlib.sha256(data).hexdigest())}):
+            self.assertEqual(decode_pinned_shard(PartialStream(data), pair, decoder), expected_rows)
+        self.assertEqual(decoder.call_args.args[0].read(), data)
+
+    def test_same_length_corruption_never_decodes_even_if_row_count_would_match(self):
+        import hashlib
+        import io
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from scripts.train_lrsum_mt5 import PINNED_SHARDS, decode_pinned_shard
+
+        pair = ("rus", "test")
+        good = b"original"
+        bad = b"tampered"
+        self.assertEqual(len(good), len(bad))
+        decoder = Mock(return_value=SimpleNamespace(num_rows=1351))
+        with patch.dict(PINNED_SHARDS, {pair: (len(good), hashlib.sha256(good).hexdigest())}):
+            with self.assertRaisesRegex(ValueError, "SHA-256 rus/test"):
+                decode_pinned_shard(io.BytesIO(bad), pair, decoder)
+        decoder.assert_not_called()
+
+    def test_short_and_oversized_shards_stop_before_decode(self):
+        import hashlib
+        import io
+        from unittest.mock import Mock, patch
+        from scripts.train_lrsum_mt5 import PINNED_SHARDS, decode_pinned_shard
+
+        pair = ("uzb", "validation")
+        good = b"synthetic"
+        decoder = Mock()
+        with patch.dict(PINNED_SHARDS, {pair: (len(good), hashlib.sha256(good).hexdigest())}):
+            for payload in (good[:-1], good * 100):
+                stream = io.BytesIO(payload)
+                with self.assertRaisesRegex(ValueError, "byte length uzb/validation"):
+                    decode_pinned_shard(stream, pair, decoder)
+                self.assertLessEqual(stream.tell(), len(good) + 1)
+        decoder.assert_not_called()
+
+    def test_correct_bytes_still_require_official_row_count(self):
+        import hashlib
+        import io
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from scripts.train_lrsum_mt5 import PINNED_SHARDS, decode_pinned_shard
+
+        pair = ("eng", "train")
+        data = b"synthetic"
+        decoder = Mock(return_value=SimpleNamespace(num_rows=1))
+        with patch.dict(PINNED_SHARDS, {pair: (len(data), hashlib.sha256(data).hexdigest())}):
+            with self.assertRaisesRegex(ValueError, "split size eng/train"):
+                decode_pinned_shard(io.BytesIO(data), pair, decoder)
+        decoder.assert_called_once()
+
+    def test_fetch_manifest_only_after_all_shards_pass(self):
+        from unittest.mock import Mock, patch
+        from scripts import train_lrsum_mt5 as training
+
+        raw = {(c, s): [row(c + "-" + s)] for c in LANGUAGES for s in SPLITS}
+        with patch.object(training, "load_pinned_parquet", return_value=raw), \
+                patch.object(training, "write_prepared", return_value={"verified": True}) as writer, \
+                patch("builtins.print"):
+            training.fetch_data("output")
+        writer.assert_called_once_with("output", raw, source_shards=training.audited_source_shards())
+
+        with patch.object(training, "load_pinned_parquet", side_effect=ValueError("bad shard")), \
+                patch.object(training, "write_prepared", Mock()) as writer:
+            with self.assertRaisesRegex(ValueError, "bad shard"):
+                training.fetch_data("output")
+        writer.assert_not_called()
+
+    def test_source_metadata_in_new_manifest_without_altering_splits(self):
+        import json
+        from unittest.mock import MagicMock
+        from scripts.train_lrsum_mt5 import audited_source_shards, write_prepared
+
+        raw = {(c, s): [row(c + "-" + s)] for c in LANGUAGES for s in SPLITS}
+
+        def produce(source_shards):
+            directory = MagicMock()
+            files = {name: MagicMock() for name in ("manifest.json", "train.jsonl", "validation.jsonl", "test.jsonl")}
+            directory.__truediv__.side_effect = files.__getitem__
+            manifest = write_prepared(directory, raw, source_shards=source_shards)
+            contents = {name: f.write_text.call_args.args[0] for name, f in files.items()}
+            self.assertEqual(json.loads(contents.pop("manifest.json")), manifest)
+            return manifest, contents
+
+        old, old_data = produce(None)
+        new, new_data = produce(audited_source_shards())
+        self.assertNotIn("source_shards", old)
+        self.assertEqual(new.pop("source_shards"), audited_source_shards())
+        self.assertEqual(new, old)
+        self.assertEqual(new_data, old_data)
+
+
 class EvaluationGate(unittest.TestCase):
     def test_checkpoint_options_preserve_default_and_bound_pilot_saves(self):
         self.assertEqual(checkpoint_options(0), {"eval_strategy": "epoch", "save_strategy": "epoch"})

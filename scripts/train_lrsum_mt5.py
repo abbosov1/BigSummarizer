@@ -20,6 +20,19 @@ MODEL_REV = "2eb15465c5dd7f72a8f7984306ad05ebc3dd1e1f"
 LANGUAGES = {"eng": "en", "rus": "ru", "uzb": "uz"}
 SPLITS = ("test", "validation", "train")  # Prefer held-out rows if duplicates occur.
 EXPECTED = {"eng": (2622, 2621, 20976), "rus": (1351, 1351, 10812), "uzb": (1196, 1195, 9568)}
+# SHA-256 and lengths from the immutable nine-shard audit in EVAL-LRSUM-20261228.md.
+# These describe the original CC BY 4.0 LR-Sum Parquet bytes at CORPUS_REV.
+PINNED_SHARDS = {
+    ("eng", "train"): (48079283, "2df16925911f6c0df1e39091509fcc1881cf7f810165a65ba83921ee30f447f2"),
+    ("eng", "validation"): (5988387, "a1952d57879f7e22d0fd986cbf52aedb7d68ff3fb542b8012a5702864a3e3e0c"),
+    ("eng", "test"): (6073493, "28ecfe90eea70859e7e2de387580f5a39722a2ec2f1952252c1ce2a4b52dd18e"),
+    ("rus", "train"): (39111854, "bbb96b4fff02d25477a15ef264b34610270d76e831149398c633831e3e8d0e23"),
+    ("rus", "validation"): (4893694, "fb9d400bf7cdca9a46f7d7567b1a013289ef1df56ab32df0966adf8f6e12b624"),
+    ("rus", "test"): (4943975, "651caf386df3794a95f937a4098accd98172f094cec7e0440f41d4af780c2f84"),
+    ("uzb", "train"): (18377926, "493e7459517343d56a4eec517060a19d4c7031bae976592649c76438da089001"),
+    ("uzb", "validation"): (2280233, "d9e1d9b21a80771335a0b8078f75208edc1f93786d29339053f956ccc6dff9d8"),
+    ("uzb", "test"): (2351255, "7c136a435760344a012d36112fc8ffd97f32b80fe1cb97346bc4ce273966317a"),
+}
 PREFIX = {"en": "Summarize: ", "ru": "Кратко изложи: ", "uz": "Qisqacha mazmuni: "}
 SEED = 42
 
@@ -69,11 +82,13 @@ def prepare_rows(raw):
     return output, {"/".join(k): n for k, n in sorted(drops.items())}
 
 
-def write_prepared(directory, raw):
+def write_prepared(directory, raw, *, source_shards=None):
     output, drops = prepare_rows(raw)
     directory.mkdir(parents=True, exist_ok=True)
     manifest = {"dataset": CORPUS, "revision": CORPUS_REV, "license": "CC BY 4.0",
                 "model": MODEL, "model_revision": MODEL_REV, "excluded": drops, "splits": {}}
+    if source_shards is not None:
+        manifest["source_shards"] = source_shards
     for split, rows in output.items():
         target = directory / f"{split}.jsonl"
         data = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
@@ -86,9 +101,43 @@ def write_prepared(directory, raw):
     return manifest
 
 
+def decode_pinned_shard(response, pair, read_table):
+    """Authenticate exact bounded bytes before letting the Parquet decoder see them."""
+    import io
+
+    config, split = pair
+    expected_size, expected_hash = PINNED_SHARDS[pair]
+    label = f"{config}/{split}"
+    data = bytearray()
+    digest = hashlib.sha256()
+    # Read at most the audited length plus one byte to detect oversized responses.
+    while len(data) <= expected_size:
+        chunk = response.read(min(1024 * 1024, expected_size + 1 - len(data)))
+        if not chunk:
+            break
+        data.extend(chunk)
+        digest.update(chunk)
+    if len(data) != expected_size:
+        raise ValueError(f"Unexpected pinned shard byte length {label}: {len(data)} != {expected_size}")
+    if digest.hexdigest() != expected_hash:
+        raise ValueError(f"Unexpected pinned shard SHA-256 {label}")
+    table = read_table(io.BytesIO(data))
+    expected_rows = EXPECTED[config][SPLITS.index(split)]
+    if table.num_rows != expected_rows:
+        raise ValueError(f"Unexpected pinned split size {label}")
+    return table.to_pylist()
+
+
+def audited_source_shards():
+    return {
+        f"{config}/{split}": {"bytes": size, "sha256": digest,
+                              "rows": EXPECTED[config][SPLITS.index(split)]}
+        for (config, split), (size, digest) in PINNED_SHARDS.items()
+    }
+
+
 def load_pinned_parquet():
     """Read exact revision shards directly, without mutable viewer/cache state."""
-    import io
     import urllib.request
     from concurrent.futures import ThreadPoolExecutor
     import pyarrow.parquet as pq
@@ -97,18 +146,15 @@ def load_pinned_parquet():
         config, split = pair
         url = f"https://huggingface.co/datasets/{CORPUS}/resolve/{CORPUS_REV}/{config}/{split}-00000-of-00001.parquet"
         with urllib.request.urlopen(url, timeout=120) as response:
-            table = pq.read_table(io.BytesIO(response.read()))
-        expected = EXPECTED[config][SPLITS.index(split)]
-        if table.num_rows != expected:
-            raise ValueError(f"Unexpected pinned split size {config}/{split}")
-        return pair, table.to_pylist()
+            return pair, decode_pinned_shard(response, pair, pq.read_table)
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         return dict(pool.map(fetch, [(config, split) for config in LANGUAGES for split in SPLITS]))
 
 
 def fetch_data(directory):
-    print(json.dumps(write_prepared(directory, load_pinned_parquet()), indent=2))
+    raw = load_pinned_parquet()
+    print(json.dumps(write_prepared(directory, raw, source_shards=audited_source_shards()), indent=2))
 
 
 def read_prepared(directory, split):

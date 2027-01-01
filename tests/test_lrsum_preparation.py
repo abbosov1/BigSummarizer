@@ -178,7 +178,7 @@ class TrainingDependencyGate(unittest.TestCase):
         """Exercise exact CLI training control flow with isolated, non-network stubs."""
         import sys
         from types import ModuleType, SimpleNamespace
-        from unittest.mock import Mock, patch
+        from unittest.mock import MagicMock, Mock, patch
         from scripts import train_lrsum_mt5 as training
 
         if model_proto is None:
@@ -193,18 +193,29 @@ class TrainingDependencyGate(unittest.TestCase):
             AutoTokenizer=SimpleNamespace(from_pretrained=tokenizer),
             AutoModelForSeq2SeqLM=SimpleNamespace(from_pretrained=model),
             DataCollatorForSeq2Seq=None, Seq2SeqTrainer=None,
-            Seq2SeqTrainingArguments=None, set_seed=lambda _: None,
+            Seq2SeqTrainingArguments=Mock(return_value=SimpleNamespace(device='cuda:0', n_gpu=1, world_size=1, bf16=False, fp16=False)), set_seed=lambda _: None,
         )
-        with patch.dict(sys.modules, {
+        data_path = MagicMock()
+        (data_path / "manifest.json").read_text.return_value = "{}"
+        args = SimpleNamespace(output="fixture", data=data_path, train_per_language=1,
+                               validation_per_language=1, source_tokens=768, target_tokens=128,
+                               epochs=1, checkpoint_steps=5)
+        fixture_rows = [{"language": lang} for lang in LANGUAGES.values()]
+        with patch.dict("os.environ", {}, clear=True), patch.dict(sys.modules, {
             "torch": fake_torch, "sentencepiece": sentencepiece,
             "datasets": SimpleNamespace(Dataset=None),
             "peft": SimpleNamespace(LoraConfig=None, TaskType=None, get_peft_model=None),
             "transformers": fake_transformers,
-        }), patch.object(training, "read_prepared", side_effect=AssertionError("unexpected data load")) as data:
+        }), patch.object(training, "training_precision_profile", return_value={"mixed_precision": "no", "bf16": False}), \
+                patch.object(training, "validate_training_output", return_value=(None, None, None)), \
+                patch.object(training, "read_prepared", return_value=fixture_rows) as data:
             with self.assertRaises(RuntimeError) as captured:
-                training.train(None)
+                training.train(args)
         model.assert_not_called()
-        data.assert_not_called()
+        if model_proto is self.WorkingProto and cuda:
+            self.assertEqual(data.call_count, 2)  # New CLI validates local prepared splits before remote tokenizer access.
+        else:
+            data.assert_not_called()
         return captured.exception, tokenizer
 
     class WorkingProto:
@@ -264,6 +275,229 @@ class TrainingDependencyGate(unittest.TestCase):
         self.assertIn("CUDA required", str(error))
         self.assertIsNone(error.__cause__)
         tokenizer.assert_not_called()
+
+
+class TrainingPrecisionGate(unittest.TestCase):
+    def _fixture(self, *, native=True, major=8, device_count=1, runtime="12.4", hip=None,
+                 torch_version="2.6.0+cu124", cuda=True, distributed=False, env=None,
+                 resume=False, existing_profile=None, omit_profile=False, outside=False, symlink=False,
+                 unknown=False, config_override=None, effective_override=None, bad_manifest=False):
+        """Drive the real CLI train function against in-memory path/device/model stubs."""
+        import json
+        import sys
+        from pathlib import PurePosixPath
+        from types import SimpleNamespace as NS
+        from unittest.mock import MagicMock, Mock, patch
+        from scripts import train_lrsum_mt5 as training
+
+        native_api = Mock(side_effect=lambda **kw: native if kw == {"including_emulation": False} else True)
+        fake_torch = NS(__version__=torch_version, version=NS(cuda=runtime, hip=hip),
+                        distributed=NS(is_initialized=lambda: distributed),
+                        cuda=NS(is_available=lambda: cuda, device_count=lambda: device_count,
+                                current_device=lambda: 0,
+                                get_device_properties=lambda _: NS(name="fixture GPU", major=major, minor=0,
+                                                                    total_memory=16 * 1024**3),
+                                is_bf16_supported=native_api))
+        expected_profile = {"policy": "single-nvidia-native-bf16-v1", "device_index": 0, "device_count": 1,
+                            "device_name": "fixture GPU", "compute_capability": [major, 0],
+                            "total_memory_bytes": 16 * 1024**3, "cuda_runtime": runtime,
+                            "torch_version": torch_version, "mixed_precision": "bf16" if native else "no",
+                            "bf16": native, "fp16": False}
+        manifest = {"fixture": True}
+        rows = [{"language": lang, "title": "fixture", "text": "source", "summary": "summary"}
+                for lang in LANGUAGES.values()]
+        experiment = {"model": training.MODEL, "model_revision": training.MODEL_REV,
+                      "dataset_revision": training.CORPUS_REV, "train_count": 3, "validation_count": 3,
+                      "source_tokens": 768, "target_tokens": 128, "epochs": 1, "checkpoint_steps": 5,
+                      "seed": training.SEED, "data_manifest": {"fixture": False} if bad_manifest else manifest}
+        if not omit_profile:
+            experiment["precision_profile"] = expected_profile if existing_profile is None else existing_profile
+
+        output = MagicMock()
+        output.__str__.return_value = "/output"
+        output.exists.return_value = resume or unknown
+        output.is_dir.return_value = True
+        output.is_symlink.return_value = False
+        output.iterdir.return_value = [object()] if unknown else []
+        output.resolve.return_value = PurePosixPath("/output")
+        metadata = MagicMock()
+        metadata.is_symlink.return_value = False
+        metadata.is_file.return_value = resume
+        metadata.read_text.return_value = json.dumps(experiment)
+        saved = []
+        metadata.open.return_value.__enter__.return_value.write.side_effect = saved.append
+        output.__truediv__.side_effect = lambda name: metadata if name == "experiment.json" else "/output/adapter"
+        checkpoint = MagicMock()
+        checkpoint.name = "checkpoint-5"
+        checkpoint.is_symlink.return_value = symlink
+        checkpoint.is_dir.return_value = True
+        checkpoint.resolve.return_value = PurePosixPath("/outside/checkpoint-5" if outside else "/output/checkpoint-5")
+        data_path = MagicMock()
+        (data_path / "manifest.json").read_text.return_value = json.dumps(manifest)
+        args = NS(output=output, data=data_path, resume="/output/checkpoint-5" if resume else None,
+                  train_per_language=1, validation_per_language=1, source_tokens=768,
+                  target_tokens=128, epochs=1, checkpoint_steps=5)
+
+        tokenizer = MagicMock(return_value={"input_ids": [[1],[2],[3]]})
+        model = MagicMock()
+        load_tokenizer = Mock(return_value=tokenizer)
+        load_model = Mock(return_value=model)
+        mode = expected_profile["mixed_precision"]
+        def make_config(**kwargs):
+            import os
+            # Emulate pinned TrainingArguments env selection, not GPU behavior.
+            os.environ["ACCELERATE_MIXED_PRECISION"] = "bf16" if kwargs["bf16"] else os.environ.get("ACCELERATE_MIXED_PRECISION", "no")
+            return NS(**{**dict(device="cuda:0", n_gpu=1, world_size=1,
+                                bf16=kwargs["bf16"], fp16=kwargs["fp16"]),
+                         **(config_override or {})})
+        config_factory = Mock(side_effect=make_config)
+        trainer = MagicMock()
+        trainer.accelerator = NS(**{**dict(device=NS(type="cuda", index=0), num_processes=1,
+                                           mixed_precision=mode), **(effective_override or {})})
+        fake_transformers = NS(AutoTokenizer=NS(from_pretrained=load_tokenizer),
+                               AutoModelForSeq2SeqLM=NS(from_pretrained=load_model),
+                               DataCollatorForSeq2Seq=Mock(), Seq2SeqTrainer=Mock(return_value=trainer),
+                               Seq2SeqTrainingArguments=config_factory, set_seed=Mock())
+        fake_peft = NS(LoraConfig=Mock(), TaskType=NS(SEQ_2_SEQ_LM="fixture"), get_peft_model=Mock(return_value=model))
+        error = None
+        with patch.dict("os.environ", env or {}, clear=True), patch.dict(sys.modules, {
+            "torch": fake_torch, "transformers": fake_transformers, "peft": fake_peft,
+            "datasets": NS(Dataset=NS(from_dict=Mock())),
+        }), patch.object(training, "verify_sentencepiece_protobuf"), \
+                patch.object(training, "Path", return_value=checkpoint), \
+                patch.object(training, "read_prepared", return_value=rows) as read_data, patch("builtins.print"):
+            try:
+                training.train(args)
+            except (RuntimeError, ValueError) as caught:
+                error = caught
+        return NS(error=error, profile=expected_profile, native_api=native_api, config=config_factory,
+                  tokenizer=load_tokenizer, model=load_model, trainer=trainer, metadata=metadata,
+                  saved=saved, read_data=read_data)
+
+    def _rejected_early(self, case, message):
+        self.assertIsNotNone(case.error)
+        self.assertIn(message, str(case.error))
+        case.read_data.assert_not_called()
+        case.tokenizer.assert_not_called()
+        case.model.assert_not_called()
+        case.trainer.train.assert_not_called()
+        case.metadata.open.assert_not_called()
+
+    def test_native_bf16_fresh_profile_and_matching_resume(self):
+        import json
+        fresh = self._fixture()
+        self.assertIsNone(fresh.error)
+        fresh.native_api.assert_called_once_with(including_emulation=False)
+        self.assertTrue(fresh.config.call_args.kwargs["bf16"])
+        self.assertFalse(fresh.config.call_args.kwargs["fp16"])
+        self.assertEqual(json.loads("".join(fresh.saved))["precision_profile"], fresh.profile)
+        fresh.metadata.open.assert_called_once_with("x", encoding="utf-8")
+        fresh.trainer.train.assert_called_once_with(resume_from_checkpoint=None)
+        resumed = self._fixture(resume=True, existing_profile=fresh.profile)
+        self.assertIsNone(resumed.error)
+        resumed.trainer.train.assert_called_once_with(resume_from_checkpoint="/output/checkpoint-5")
+        resumed.metadata.open.assert_not_called()
+
+    def test_pre_ampere_uses_fp32_even_if_default_api_would_report_emulation(self):
+        case = self._fixture(native=False, major=7)
+        self.assertIsNone(case.error)
+        case.native_api.assert_called_once_with(including_emulation=False)
+        self.assertFalse(case.config.call_args.kwargs["bf16"])
+        self.assertFalse(case.config.call_args.kwargs["fp16"])
+        self.assertEqual(case.profile["mixed_precision"], "no")
+
+    def test_bf16_fp32_drift_rejected_both_directions(self):
+        for native in (True, False):
+            old = self._fixture(native=not native).profile
+            self._rejected_early(self._fixture(native=native, resume=True, existing_profile=old), "mismatched precision profile")
+
+    def test_legacy_and_hardware_change_rejected(self):
+        self._rejected_early(self._fixture(resume=True, omit_profile=True), "Legacy or mismatched")
+        old = self._fixture().profile
+        for key, value in (("torch_version", "2.7.0"), ("total_memory_bytes", 8 * 1024**3),
+                           ("device_name", "different GPU"), ("compute_capability", [9, 0])):
+            self._rejected_early(self._fixture(resume=True, existing_profile={**old, key: value}), "mismatched precision profile")
+
+    def test_cross_run_symlink_and_unknown_output_rejected(self):
+        self._rejected_early(self._fixture(resume=True, outside=True), "direct checkpoint-N child")
+        self._rejected_early(self._fixture(resume=True, symlink=True), "direct checkpoint-N child")
+        self._rejected_early(self._fixture(unknown=True), "fresh empty output directory")
+
+    def test_unsupported_runtime_device_and_distributed_environment_rejected(self):
+        cases = [
+            ({"cuda": False}, "CUDA required"), ({"torch_version": "2.11.0"}, "Unsupported PyTorch"),
+            ({"hip": "6.3", "runtime": None}, "NVIDIA CUDA"), ({"device_count": 2}, "exactly one"),
+            ({"distributed": True}, "Distributed training"), ({"env": {"LOCAL_RANK": "0"}}, "single-process"),
+            ({"env": {"WORLD_SIZE": "2"}}, "Distributed environment"),
+            ({"env": {"ACCELERATE_USE_CPU": "true"}}, "backend override"),
+            ({"env": {"ACCELERATE_TORCH_DEVICE": "cpu"}}, "Conflicting ACCELERATE_TORCH_DEVICE"),
+        ]
+        for kwargs, message in cases:
+            with self.subTest(kwargs=kwargs):
+                self._rejected_early(self._fixture(**kwargs), message)
+
+    def test_conflicting_inherited_mixed_precision_rejected(self):
+        for mode in ("fp16", "bf16", "fp8"):
+            self._rejected_early(self._fixture(native=False, env={"ACCELERATE_MIXED_PRECISION": mode}),
+                                 "Conflicting ACCELERATE_MIXED_PRECISION")
+        self._rejected_early(self._fixture(env={"ACCELERATE_MIXED_PRECISION": "fp16"}), "Conflicting ACCELERATE_MIXED_PRECISION")
+
+    def test_configured_and_effective_precision_checks(self):
+        for overrides in ({"device": "cpu"}, {"world_size": 2}, {"fp16": True}, {"bf16": False}):
+            case = self._fixture(config_override=overrides)
+            self.assertIn("TrainingArguments device/precision", str(case.error))
+            case.tokenizer.assert_not_called()
+            case.model.assert_not_called()
+            case.trainer.train.assert_not_called()
+        for overrides in ({"mixed_precision": "fp16"}, {"num_processes": 2}):
+            case = self._fixture(effective_override=overrides)
+            self.assertIn("Accelerator effective", str(case.error))
+            case.trainer.train.assert_not_called()
+            case.metadata.open.assert_not_called()
+
+    def test_full_resume_manifest_checked_before_model_load(self):
+        case = self._fixture(resume=True, bad_manifest=True)
+        self.assertIn("Resume configuration or corpus manifest changed", str(case.error))
+        case.tokenizer.assert_not_called()
+        case.model.assert_not_called()
+        case.trainer.train.assert_not_called()
+        case.metadata.open.assert_not_called()
+
+
+    def test_native_checkpoint_paths_preserve_existing_bytes(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from scripts.train_lrsum_mt5 import validate_training_output
+
+        profile = {"policy": "fixture"}
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            out = root / "out"
+            out.mkdir()
+            checkpoint = out / "checkpoint-5"
+            checkpoint.mkdir()
+            meta = out / "experiment.json"
+            old = json.dumps({"precision_profile": profile}, indent=3)
+            meta.write_text(old)
+            args = SimpleNamespace(output=out, resume=str(checkpoint))
+            self.assertEqual(validate_training_output(args, profile)[2], str(checkpoint.resolve()))
+            self.assertEqual(meta.read_text(), old)
+            outside = root / "checkpoint-5"
+            outside.mkdir()
+            args.resume = str(outside)
+            with self.assertRaisesRegex(ValueError, "direct checkpoint-N child"):
+                validate_training_output(args, profile)
+            link = out / "checkpoint-6"
+            link.symlink_to(checkpoint, target_is_directory=True)
+            args.resume = str(link)
+            with self.assertRaisesRegex(ValueError, "direct checkpoint-N child"):
+                validate_training_output(args, profile)
+            args.resume = None
+            with self.assertRaisesRegex(ValueError, "fresh empty output"):
+                validate_training_output(args, profile)
+            self.assertEqual(meta.read_text(), old)
 
 
 class EvaluationGate(unittest.TestCase):

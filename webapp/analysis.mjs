@@ -425,18 +425,26 @@ function dollarNumbers(s){
     // Do not consume only a prefix of a space-grouped amount, malformed
     // dollar notation, percent, or an identifier. The sentence period is OK.
     const tail=t.slice(offset+all.length)
-    if(/^(?:[\p{L}\p{N}$]|[.,]+\d| +\d{3}(?:\D|$)|\s*(?:%|percent\b|foiz\b|процент))/iu.test(tail)){
+    if(/[-+]\s+$/.test(t.slice(0,offset))||/^(?:[\p{L}\p{N}$]|[.,]+\d| +\d{3}(?:\D|$)|\s*(?:%|percent\b|foiz\b|процент))/iu.test(tail)){
       invalid=true
       return all
     }
-    const [whole,fraction='']=value.replace(/,/g,'').split('.')
-    const digits=whole.replace(/^0+(?=\d)/,'')
-    const decimals=fraction.replace(/0+$/,'')
-    const sign=(before||after)==='-'&&(digits!=='0'||decimals)?'-':''
-    amounts.push('dollar:'+sign+digits+(decimals?'.'+decimals:''))
+    function canonical(v){
+      const [whole,fraction='']=v.split('.')
+      const digits=whole.replace(/^0+(?=\d)/,'')
+      const decimals=fraction.replace(/0+$/,'')
+      const sign=(before||after)==='-'&&(digits!=='0'||decimals)?'-':''
+      return 'dollar:'+sign+digits+(decimals?'.'+decimals:'')
+    }
+    const possible=[canonical(value.replace(/,/g,''))]
+    // A single comma followed by three digits can be a decimal comma.
+    // A plausible alternate reading suppresses the warning, not a truth
+    // verdict. Multiple commas or an explicit dot-decimal remain grouped.
+    if(/^\d{1,3},\d{3}$/.test(value))possible.push(canonical(value.replace(',','.')))
+    amounts.push(possible)
     return ' '
   })
-  return !invalid&&amounts.length&&!rest.includes('$')?[...numbers(rest),...amounts]:null
+  return !invalid&&amounts.length&&!rest.includes('$')?[...numbers(rest).map(n=>[n]),...amounts]:null
 }
 function claimText(s){
   return s.normalize('NFKC').toLowerCase().replace(/[‘’ʻʼ`]/gu,"'").replace(/\s+/g,' ').trim()
@@ -457,8 +465,9 @@ export function checkClaim(statement,evidence,row=null){
   const question=isSourceQuestion(evidence)
   if(a&&b===a)return question?'question':row?.heading||row?.claimFragment?'fragment':'quote'
   const aDollar=dollarNumbers(statement),bDollar=dollarNumbers(evidence)
-  const set=new Set(aDollar&&bDollar?bDollar:numbers(evidence))
-  if((aDollar&&bDollar?aDollar:numbers(statement)).some(n=>!set.has(n)))return 'number'
+  const set=new Set(aDollar&&bDollar?bDollar.flat():numbers(evidence))
+  const groups=aDollar&&bDollar?aDollar:numbers(statement).map(n=>[n])
+  if(groups.some(possible=>!possible.some(n=>set.has(n))))return 'number'
   if(hasNegation(a)!==hasNegation(b))return 'polarity'
   let start=a?b.indexOf(a):-1
   while(start>=0){

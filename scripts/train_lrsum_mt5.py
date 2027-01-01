@@ -298,6 +298,7 @@ def validate_training_output(args, profile):
 def verify_configured_precision(config, profile):
     expected = profile["mixed_precision"]
     if (str(config.device) != "cuda:0" or config.n_gpu != 1 or config.world_size != 1
+            or config.parallel_mode.value != "not_parallel"
             or config.bf16 != profile["bf16"] or config.fp16
             or os.environ.get("ACCELERATE_MIXED_PRECISION", "no") != expected):
         raise RuntimeError("TrainingArguments device/precision does not match the selected CUDA profile")
@@ -307,7 +308,8 @@ def verify_effective_precision(trainer, torch, profile):
     accelerator = trainer.accelerator
     device = accelerator.device
     if (device.type != "cuda" or device.index not in (None, 0) or torch.cuda.current_device() != 0
-            or accelerator.num_processes != 1 or accelerator.mixed_precision != profile["mixed_precision"]):
+            or accelerator.num_processes != 1 or accelerator.distributed_type.value != "NO"
+            or accelerator.mixed_precision != profile["mixed_precision"]):
         raise RuntimeError("Accelerator effective device/precision differs from the selected CUDA profile")
 
 

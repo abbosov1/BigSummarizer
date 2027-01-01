@@ -432,3 +432,114 @@ test('Only forced long-sentence split parts are fragments; neighboring complete 
   assert.equal(checkClaim(db.entries[1].text,db.entries[1].text,db.entries[1]),'fragment')
   assert.equal(checkClaim(q,db.entries[3].text,db.entries[3]),'quote')
 })
+
+// All examples use fictional source text and retain the exact page citation.
+const dollarCases=[
+  [
+    "The 2027 annual registration fee for returning students is $1200.",
+    "The 2027 annual registration fee for returning students is $1,200.00.",
+    "inspect"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $12.345.",
+    "The 2027 annual registration fee for returning students is $12,345,678.",
+    "number"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $12345678.",
+    "The 2027 annual registration fee for returning students is $12,345,678.",
+    "inspect"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $1200.",
+    "The 2027 annual registration fee for returning students is −$1200.",
+    "number"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $1201.",
+    "The 2027 annual registration fee for returning students is $1,200.00.",
+    "number"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $1,234.",
+    "The 2027 annual registration fee for returning students is $1234.",
+    "inspect"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $1.234,56.",
+    "The 2027 annual registration fee for returning students is $1234.56.",
+    "number"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $1,,234.",
+    "The 2027 annual registration fee for returning students is $1234.",
+    "number"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $5.",
+    "The 2027 annual registration fee for returning students is $5%.",
+    "number"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is 1,234.",
+    "The 2027 annual registration fee for returning students is 1234.",
+    "number"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $1200; 7%.",
+    "The 2027 annual registration fee for returning students is $1,200.00; 7.",
+    "number"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $1200; 7.",
+    "The 2027 annual registration fee for returning students is $1,200.00; 7.",
+    "inspect"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $5 and 1200.",
+    "The 2027 annual registration fee for returning students is $1200 and 5.",
+    "number"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $0001200.000.",
+    "The 2027 annual registration fee for returning students is $1,200.",
+    "inspect"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is −$1200.",
+    "The 2027 annual registration fee for returning students is $-1,200.00.",
+    "inspect"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $9007199254740992.",
+    "The 2027 annual registration fee for returning students is $9,007,199,254,740,993.",
+    "number"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $1,200.00; 2027-01-10 12:30.",
+    "The 2027 annual registration fee for returning students is $1200; 2027-01-10 12:30.",
+    "inspect"
+  ],
+  [
+    "The 2027 annual registration fee for returning students is $1,200.00; 2027-01-10 12:30.",
+    "The 2027 annual registration fee for returning students is $1200; 2027-01-11 12:30.",
+    "number"
+  ]
+]
+test('Dollar-format differences compare exact signed amounts without affirming wording',()=>{
+  for(const [claim,source,expected] of dollarCases){
+    for(const [q,text] of [[claim,source],[source,claim]]){
+      const db=indexPages([page(text,2,'Fictional policy')]),hits=rank(db,q)
+      const [result]=claimEvidence(q,hits,hits.filter(h=>supported(h,q)))
+      assert.equal(result?.kind,expected,q+' / '+text)
+      assert.equal(result.r.text,text)
+      assert.equal(result.r.page,2)
+    }
+  }
+  assert.equal(checkClaim('The fee is $1,200.', 'The fee is $1,200.'),'quote')
+  assert.equal(checkClaim('The fee is $1,200.', 'Only if the waiver expires, the fee is $1,200.'),'fragment')
+  assert.equal(checkClaim('The fee is $1,200.', 'The fee is $1,200?'),'question')
+  assert.equal(checkClaim('The fee is $1200.', 'The fee is not $1,200.00.'),'polarity')
+  assert.equal(checkClaim('Стоимость 1234,56 рублей.', 'Стоимость 1 234,56 рублей.'),'inspect')
+  assert.equal(checkClaim('Narxi 12345,67 so‘m.', 'Narxi 12 345,67 so‘m.'),'inspect')
+})

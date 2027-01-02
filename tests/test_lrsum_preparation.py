@@ -904,7 +904,10 @@ class EvaluationOutputGate(unittest.TestCase):
             metadata = json.dumps({"model_revision": cli.MODEL_REV, "dataset_revision": cli.CORPUS_REV,
                                    "data_manifest": {}, "source_tokens": 10, "target_tokens": 4})
             (experiment / "experiment.json").write_text(metadata)
-            (experiment / cli.EVALUATION_FILES[0]).write_bytes(b"legacy review")
+            legacy = {experiment / name: f"legacy-{name}".encode() for name in cli.EVALUATION_FILES}
+            for path, content in legacy.items():
+                path.write_bytes(content)
+            original_manifest = (data / "manifest.json").read_bytes()
             args = SimpleNamespace(output=experiment, data=data, test_per_language=1,
                                    evaluation_output=root / "first")
             rows = [{**row(lang), "language": lang} for lang in cli.LANGUAGES.values()]
@@ -925,7 +928,11 @@ class EvaluationOutputGate(unittest.TestCase):
                     cli.evaluate(args)
             self.assertTrue((args.evaluation_output / "EVALUATION_COMPLETE").exists())
             self.assertEqual((experiment / "adapter" / "weights").read_bytes(), b"fixed")
-            self.assertEqual((experiment / cli.EVALUATION_FILES[0]).read_bytes(), b"legacy review")
+            self.assertEqual(legacy, {path: path.read_bytes() for path in legacy})
+            self.assertEqual((data / "manifest.json").read_bytes(), original_manifest)
+            for name in cli.EVALUATION_FILES:
+                file = args.evaluation_output / name
+                self.assertTrue(file.is_file() and not file.is_symlink())
             self.assertEqual((experiment / "experiment.json").read_text(), metadata)
             self.assertEqual(tokenizer_loader.from_pretrained.call_count, 2)
             for call in tokenizer_loader.from_pretrained.call_args_list:

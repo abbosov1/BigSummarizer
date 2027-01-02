@@ -727,5 +727,243 @@ class UnicodeRougeProtocol(unittest.TestCase):
         with self.assertRaises(ValueError):
             stratified_report([{"candidate_metrics": {}, "extractive_metrics": {}}])
 
+
+class EvaluationOutputGate(unittest.TestCase):
+    def test_faults_leave_no_completion_and_allow_fresh_retry(self):
+        import errno
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from scripts.train_lrsum_mt5 import EVALUATION_FILES, write_evaluation_bundle
+
+        review = {"status": "pending", "promotion_allowed": False}
+        report = {"auto_promotion": False, "manual_review_file": EVALUATION_FILES[0]}
+        rows = [{"id": "a"}, {"id": "b"}]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            experiment, data = root / "experiment", root / "data"
+            experiment.mkdir()
+            data.mkdir()
+            (experiment / "adapter").mkdir()
+            (experiment / "adapter" / "weights").write_bytes(b"adapter")
+            (experiment / "experiment.json").write_bytes(b"original metadata")
+            (experiment / EVALUATION_FILES[0]).write_bytes(b"prior manual verdict")
+            originals = {p: p.read_bytes() for p in experiment.rglob("*") if p.is_file()}
+            real_open = Path.open
+            for index, filename in enumerate((*EVALUATION_FILES, "EVALUATION_COMPLETE")):
+                with self.subTest(filename=filename):
+                    failed = root / f"failed-{index}"
+                    args = SimpleNamespace(output=experiment, data=data, evaluation_output=failed)
+
+                    def disk_full(path, *a, **kw):
+                        if path == failed / filename:
+                            raise OSError(errno.ENOSPC, "injected disk full")
+                        return real_open(path, *a, **kw)
+
+                    with patch.object(Path, "open", disk_full):
+                        with self.assertRaises(OSError):
+                            write_evaluation_bundle(args, review, report, rows)
+                    self.assertFalse((failed / "EVALUATION_COMPLETE").exists())
+                    with self.assertRaises(FileExistsError):
+                        write_evaluation_bundle(args, review, report, rows)
+                    successful = root / f"retry-{index}"
+                    args.evaluation_output = successful
+                    write_evaluation_bundle(args, review, report, rows)
+                    self.assertTrue((successful / "EVALUATION_COMPLETE").is_file())
+                    self.assertEqual(json.loads((successful / EVALUATION_FILES[0]).read_text()), review)
+                    self.assertEqual(json.loads((successful / EVALUATION_FILES[1]).read_text()), report)
+                    self.assertEqual([json.loads(line) for line in
+                                      (successful / EVALUATION_FILES[2]).read_text().splitlines()], rows)
+                    (successful / EVALUATION_FILES[0]).write_bytes(b"manual verdict")
+                    snapshot = {p: p.read_bytes() for p in successful.iterdir()}
+                    with self.assertRaises(FileExistsError):
+                        write_evaluation_bundle(args, review, report, rows)
+                    self.assertEqual(snapshot, {p: p.read_bytes() for p in successful.iterdir()})
+                    self.assertEqual(originals, {p: p.read_bytes() for p in experiment.rglob("*") if p.is_file()})
+
+    def test_legacy_names_and_partial_retry(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from scripts.train_lrsum_mt5 import EVALUATION_FILES, write_evaluation_bundle, evaluate
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            experiment, data = root / "experiment", root / "data"
+            experiment.mkdir()
+            data.mkdir()
+            args = SimpleNamespace(output=experiment, data=data)
+            write_evaluation_bundle(args, {"status": "pending"}, {}, [{"id": 1}])
+            self.assertEqual(set(p.name for p in experiment.iterdir()), set(EVALUATION_FILES))
+            original = {p: p.read_bytes() for p in experiment.iterdir()}
+            with self.assertRaisesRegex(FileExistsError, "--evaluation-output"):
+                evaluate(args)  # Fails before any GPU import.
+            args.evaluation_output = root / "retry"
+            write_evaluation_bundle(args, {}, {}, [])
+            self.assertEqual(original, {p: p.read_bytes() for p in experiment.iterdir()})
+
+    def test_existing_paths_and_symlink_rejected(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from scripts.train_lrsum_mt5 import EVALUATION_FILES, evaluation_destination
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            experiment, data, existing = root / "experiment", root / "data", root / "existing"
+            for path in (experiment, data, existing):
+                path.mkdir()
+            alias = root / "alias"
+            alias.symlink_to(existing, target_is_directory=True)
+            dangling = root / "dangling"
+            dangling.symlink_to(root / "absent")
+            args = SimpleNamespace(output=experiment, data=data)
+            for path in (experiment, data, experiment / "adapter", data / "new",
+                         root, existing, alias / "new", dangling, root / "missing" / "new"):
+                with self.subTest(path=path):
+                    args.evaluation_output = path
+                    with self.assertRaises((ValueError, FileExistsError)):
+                        evaluation_destination(args)
+            args.evaluation_output = None
+            (experiment / EVALUATION_FILES[0]).symlink_to(root / "absent")
+            with self.assertRaises(FileExistsError):
+                evaluation_destination(args)
+
+    def test_racing_destination_is_not_overwritten(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from scripts.train_lrsum_mt5 import write_evaluation_bundle
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            experiment, data, result = root / "experiment", root / "data", root / "result"
+            experiment.mkdir()
+            data.mkdir()
+            args = SimpleNamespace(output=experiment, data=data, evaluation_output=result)
+            real_mkdir = Path.mkdir
+
+            def competing_writer(path, *a, **kw):
+                if path == result:
+                    real_mkdir(path)
+                    (path / "manual_factuality_review.json").write_bytes(b"existing")
+                return real_mkdir(path, *a, **kw)
+
+            with patch.object(Path, "mkdir", competing_writer):
+                with self.assertRaises(FileExistsError):
+                    write_evaluation_bundle(args, {}, {}, [])
+            self.assertEqual({p.name: p.read_bytes() for p in result.iterdir()},
+                             {"manual_factuality_review.json": b"existing"})
+
+
+    def test_evaluate_routes_same_adapter_to_fresh_destination(self):
+        import contextlib
+        import hashlib
+        import json
+        import sys
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from scripts import train_lrsum_mt5 as cli
+
+        class Batch(dict):
+            def to(self, device):
+                return self
+
+        tokenizer = Mock()
+        tokenizer.side_effect = lambda *a, **kw: Batch(input_ids=[1, 2])
+        tokenizer.decode.return_value = "summary"
+        tokenizer_loader = Mock()
+        tokenizer_loader.from_pretrained.return_value = tokenizer
+        base_loader = Mock()
+        adapter_loader = Mock()
+        model = adapter_loader.from_pretrained.return_value.to.return_value.eval.return_value
+        model.generate.return_value = [[1, 2]]
+        fake = {
+            "torch": SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: True),
+                                     inference_mode=contextlib.nullcontext),
+            "peft": SimpleNamespace(PeftModel=adapter_loader),
+            "transformers": SimpleNamespace(AutoModelForSeq2SeqLM=base_loader, AutoTokenizer=tokenizer_loader),
+            "ai.inference.summarizer": SimpleNamespace(
+                ExtractiveSummarizer=lambda: SimpleNamespace(
+                    summarize=lambda *a, **kw: SimpleNamespace(summary="summary")),
+                SummarizationParams=lambda **kw: kw),
+        }
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            experiment, data = root / "experiment", root / "data"
+            experiment.mkdir()
+            data.mkdir()
+            (experiment / "adapter").mkdir()
+            (experiment / "adapter" / "weights").write_bytes(b"fixed")
+            (data / "manifest.json").write_text("{}")
+            metadata = json.dumps({"model_revision": cli.MODEL_REV, "dataset_revision": cli.CORPUS_REV,
+                                   "data_manifest": {}, "source_tokens": 10, "target_tokens": 4})
+            (experiment / "experiment.json").write_text(metadata)
+            legacy = {experiment / name: f"legacy-{name}".encode() for name in cli.EVALUATION_FILES}
+            for path, content in legacy.items():
+                path.write_bytes(content)
+            original_manifest = (data / "manifest.json").read_bytes()
+            args = SimpleNamespace(output=experiment, data=data, test_per_language=1,
+                                   evaluation_output=root / "first")
+            rows = [{**row(lang), "language": lang} for lang in cli.LANGUAGES.values()]
+            real_open = Path.open
+
+            def fail(path, *a, **kw):
+                if path == args.evaluation_output / cli.EVALUATION_FILES[1]:
+                    raise OSError("injected write error")
+                return real_open(path, *a, **kw)
+
+            with patch.dict(sys.modules, fake), patch.object(cli, "read_prepared", return_value=rows):
+                with patch.object(Path, "open", fail):
+                    with self.assertRaises(OSError):
+                        cli.evaluate(args)
+                self.assertFalse((args.evaluation_output / "EVALUATION_COMPLETE").exists())
+                args.evaluation_output = root / "retry"
+                with contextlib.redirect_stdout(__import__("io").StringIO()):
+                    cli.evaluate(args)
+            self.assertTrue((args.evaluation_output / "EVALUATION_COMPLETE").exists())
+            self.assertEqual((experiment / "adapter" / "weights").read_bytes(), b"fixed")
+            self.assertEqual(legacy, {path: path.read_bytes() for path in legacy})
+            self.assertEqual((data / "manifest.json").read_bytes(), original_manifest)
+            for name in cli.EVALUATION_FILES:
+                file = args.evaluation_output / name
+                self.assertTrue(file.is_file() and not file.is_symlink())
+            self.assertEqual((experiment / "experiment.json").read_text(), metadata)
+            self.assertEqual(tokenizer_loader.from_pretrained.call_count, 2)
+            for call in tokenizer_loader.from_pretrained.call_args_list:
+                self.assertEqual(call.args[0], experiment / "adapter")
+            for call in adapter_loader.from_pretrained.call_args_list:
+                self.assertEqual(call.args[1], experiment / "adapter")
+            result = json.loads((args.evaluation_output / cli.EVALUATION_FILES[1]).read_text())
+            self.assertEqual(result["evaluation_input"]["experiment_sha256"],
+                             hashlib.sha256(metadata.encode()).hexdigest())
+            self.assertFalse(result["auto_promotion"])
+            self.assertEqual(result["manual_fixture_count"], 6)
+            self.assertEqual(len((args.evaluation_output / cli.EVALUATION_FILES[2]).read_text().splitlines()), 3)
+
+
+    def test_flush_failure_does_not_mark_complete(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from scripts.train_lrsum_mt5 import EVALUATION_FILES, write_evaluation_bundle
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            experiment, data, result = root / "experiment", root / "data", root / "result"
+            experiment.mkdir()
+            data.mkdir()
+            args = SimpleNamespace(output=experiment, data=data, evaluation_output=result)
+            with patch("scripts.train_lrsum_mt5.os.fsync", side_effect=OSError("injected flush error")):
+                with self.assertRaises(OSError):
+                    write_evaluation_bundle(args, {}, {}, [])
+            self.assertTrue((result / EVALUATION_FILES[0]).exists())
+            self.assertFalse((result / "EVALUATION_COMPLETE").exists())
+
 if __name__ == "__main__":
     unittest.main()

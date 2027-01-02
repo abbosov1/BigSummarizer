@@ -419,7 +419,63 @@ def stratified_report(results):
     return report
 
 
+EVALUATION_FILES = ("manual_factuality_review.json", "heldout_report.json", "heldout_predictions.jsonl")
+
+
+def evaluation_destination(args):
+    """Preflight an independent fresh result directory, or preserve legacy paths."""
+    requested = getattr(args, "evaluation_output", None)
+    if requested is None:
+        for name in EVALUATION_FILES:
+            path = args.output / name
+            if path.exists() or path.is_symlink():
+                raise FileExistsError(
+                    f"Preserve existing evaluation artifacts: {path}. "
+                    "Retry with the same --output and a fresh --evaluation-output."
+                )
+        return args.output, False
+
+    destination = requested.absolute()
+    if destination.resolve() != destination:
+        raise ValueError("Evaluation output must not use symlinks or parent traversal")
+    for root in (args.output.resolve(), args.data.resolve()):
+        if destination == root or root in destination.parents or destination in root.parents:
+            raise ValueError("Evaluation output must be separate from experiment and prepared data")
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError("Evaluation output already exists; choose a fresh --evaluation-output")
+    if not destination.parent.is_dir():
+        raise ValueError("Evaluation output must have an existing parent directory")
+    return destination, True
+
+
+def write_evaluation_bundle(args, review, report, results):
+    """Never replace an artifact. A separate result has a last-written completion marker."""
+    destination, separate = evaluation_destination(args)
+    if separate:
+        # Exclusive reservation: an existing directory, file or symlink wins.
+        destination.mkdir(mode=0o700)
+    # Exclusive file creation rejects even dangling symlinks. The parent must
+    # be a trusted private workspace, not a concurrently modified directory.
+    payloads = (
+        json.dumps(review, ensure_ascii=False, indent=2),
+        json.dumps(report, indent=2),
+        "".join(json.dumps(x, ensure_ascii=False) + "\n" for x in results),
+    )
+    for name, payload in zip(EVALUATION_FILES, payloads):
+        with (destination / name).open("x", encoding="utf-8") as target:
+            target.write(payload)
+            target.flush()
+            os.fsync(target.fileno())
+    if separate:
+        # Only complete writes reach here. An interrupted directory is retained
+        # for inspection, and a retry uses a different fresh destination.
+        # This is a process-level marker, not a power-loss durability promise.
+        with (destination / "EVALUATION_COMPLETE").open("x", encoding="utf-8"):
+            pass
+
+
 def evaluate(args):
+    evaluation_destination(args)
     import torch
     from peft import PeftModel
     from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
@@ -427,10 +483,8 @@ def evaluate(args):
     from ai.inference.summarizer import ExtractiveSummarizer, SummarizationParams
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA required for generating checkpoint benchmark")
-    for name in ("manual_factuality_review.json", "heldout_report.json", "heldout_predictions.jsonl"):
-        if (args.output / name).exists():
-            raise FileExistsError(f"Preserve existing evaluation artifacts; use a fresh experiment output: {name}")
-    experiment = json.loads((args.output / "experiment.json").read_text())
+    experiment_bytes = (args.output / "experiment.json").read_bytes()
+    experiment = json.loads(experiment_bytes)
     if (experiment["model_revision"] != MODEL_REV or experiment["dataset_revision"] != CORPUS_REV
             or experiment["data_manifest"] != json.loads((args.data / "manifest.json").read_text())):
         raise ValueError("Checkpoint provenance mismatch")
@@ -477,13 +531,14 @@ def evaluate(args):
     report = stratified_report(results)
     report["manual_fixture_count"] = len(manual_cases)
     report["manual_review_file"] = "manual_factuality_review.json"
+    if getattr(args, "evaluation_output", None) is not None:
+        report["evaluation_input"] = {"experiment_sha256": hashlib.sha256(experiment_bytes).hexdigest(),
+                                      "test_per_language": args.test_per_language}
     review = {"status": "pending", "promotion_allowed": False,
               "heldout_sample_review": "pending", "reviewer": None,
               "instructions": "Review all frozen probes and stratified held-out samples. Check roles, negation, names, quantities, units, critical omissions, and source visibility. Reject unsupported or critical errors; inaccessible facts require source-grounded fallback. Numeric metrics alone cannot clear review.",
               "cases": manual_cases}
-    (args.output / "manual_factuality_review.json").write_text(json.dumps(review, ensure_ascii=False, indent=2))
-    (args.output / "heldout_report.json").write_text(json.dumps(report, indent=2))
-    (args.output / "heldout_predictions.jsonl").write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in results))
+    write_evaluation_bundle(args, review, report, results)
     print(json.dumps(report, indent=2))
 
 
@@ -492,6 +547,8 @@ def main():
     parser.add_argument("stage", choices=["prepare", "train", "evaluate"])
     parser.add_argument("--data", type=Path, default=Path("data/lr-sum"))
     parser.add_argument("--output", type=Path, default=Path("artifacts/mt5-base-lrsum"))
+    parser.add_argument("--evaluation-output", type=Path,
+                        help="Fresh separate evaluation result directory (evaluate only)")
     parser.add_argument("--source-tokens", type=int, default=768)
     parser.add_argument("--target-tokens", type=int, default=128)
     parser.add_argument("--train-per-language", type=int, default=9000)
@@ -502,6 +559,8 @@ def main():
                         help="Save and validate every N optimizer steps; default saves per epoch")
     parser.add_argument("--resume", default=None, help="Explicit Trainer checkpoint directory")
     args = parser.parse_args()
+    if args.evaluation_output is not None and args.stage != "evaluate":
+        parser.error("--evaluation-output is only valid for evaluate")
     if args.stage == "prepare":
         fetch_data(args.data)
     elif args.stage == "train":
